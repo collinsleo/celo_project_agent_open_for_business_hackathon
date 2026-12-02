@@ -6,6 +6,7 @@ router.use('/wallet', require("./wallet.routes"))
 router.use('/transactions', require("./transaction.routes"))
 router.use('/portfolio', require("./portfolio.routes"))
 router.use('/transfers', require("./transfer.routes"))
+router.use('/swaps', require("./swap.routes"))
 router.use('/recipients', require("./recipient.routes"))
 
 module.exports = router;

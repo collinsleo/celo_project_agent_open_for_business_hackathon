@@ -1,10 +1,14 @@
 
-const { prepareTransfer } = require("../services/transfer.service");
+const {
+  prepareTransfer,
+  approveAndExecuteTransfer
+} = require("../services/transfer.service");
+
 const ApiError = require("../utils/api-error");
 const sendSuccess = require("../utils/api-response");
 
-
 async function prepareTransferController(req, res, next) {
+  try {
     const {
       asset,
       amount,
@@ -21,26 +25,50 @@ async function prepareTransferController(req, res, next) {
       );
     }
 
-    const result = await prepareTransfer(
-      req.user.id,
-      {
-        asset,
-        amount,
-        recipientType,
-        recipientAddress,
-        recipientUserId
-      }
-    );
+    const result = await prepareTransfer(req.user.id, {
+      asset,
+      amount,
+      recipientType,
+      recipientAddress,
+      recipientUserId
+    });
 
-     return sendSuccess(res, {
+    return sendSuccess(res, {
       message: "Transfer prepared successfully. Review before approval.",
       data: result
     });
+  } catch (error) {
+    next(error);
+  }
+}
 
-  
-  
+async function approveTransferController(req, res, next) {
+  try {
+    const { transferId } = req.params;
+
+    if (!transferId) {
+      throw new ApiError(
+        400,
+        "TRANSFER_ID_REQUIRED",
+        "Transfer ID is required"
+      );
+    }
+
+    const result = await approveAndExecuteTransfer(
+      req.user.id,
+      transferId
+    );
+
+    return sendSuccess(res, {
+      message: "Transfer submitted successfully.",
+      data: result
+    });
+  } catch (error) {
+    next(error);
+  }
 }
 
 module.exports = {
-  prepareTransferController
+  prepareTransferController,
+  approveTransferController
 };

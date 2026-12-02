@@ -78,8 +78,10 @@ async function startServer() {
 
   console.log("MongoDB connected successfully");
 
-  // 2. Start blockchain transaction monitoring
-  await startTransactionMonitor();
+  // 2. Start blockchain monitoring without blocking API availability.
+  startTransactionMonitor().catch(error => {
+    console.error("Unable to start transaction monitor:", error.message);
+  });
 
   // 3. Start Express API
   server = app.listen(PORT, () => {

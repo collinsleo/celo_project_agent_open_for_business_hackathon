@@ -1,5 +1,7 @@
 
 const Transaction = require("../models/transaction.modals");
+const Transfer = require("../models/transfer.modals");
+const Wallet = require("../models/wallet.models");
 const ApiError = require("../utils/api-error");
 
 async function getUserTransactions(userId, query = {}) {
@@ -40,18 +42,82 @@ async function getUserTransactions(userId, query = {}) {
     filter.direction = direction;
   }
 
-  const [transactions, total] = await Promise.all([
+  const transferFilter = { user: userId };
+  if (query.asset) {
+    transferFilter.asset = filter.asset;
+  }
+  if (query.direction === "incoming") {
+    transferFilter._id = { $exists: false };
+  }
+
+  const [transactions, onChainTotal, transfers, wallet] = await Promise.all([
     Transaction.find(filter)
       .sort({ blockNumber: -1, createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
+      .limit(limit * 3)
       .lean(),
-
-    Transaction.countDocuments(filter)
+    Transaction.countDocuments(filter),
+    query.direction === "incoming"
+      ? Promise.resolve([])
+      : Transfer.find(transferFilter)
+          .sort({ createdAt: -1 })
+          .limit(limit * 3)
+          .lean(),
+    Wallet.findOne({ user: userId, network: "celo", status: "active" })
+      .select("address")
+      .lean()
   ]);
 
+  const combined = transfers.map((transfer) => ({
+    _id: transfer._id,
+    transactionHash: transfer.transactionHash,
+    network: transfer.network,
+    chainId: transfer.chainId,
+    asset: transfer.asset,
+    from: wallet?.address || null,
+    to: transfer.recipientAddress,
+    amount: transfer.amount,
+    direction: "outgoing",
+    blockTimestamp: transfer.confirmedAt ||
+      transfer.approvedAt ||
+      transfer.executionStartedAt ||
+      transfer.createdAt,
+    createdAt: transfer.createdAt,
+    status: transfer.status,
+    failureReason: transfer.failureReason
+  }));
+
+  for (const transaction of transactions) {
+    const duplicateIndex = combined.findIndex(
+      (item) =>
+        item.transactionHash &&
+        item.transactionHash.toLowerCase() ===
+          transaction.transactionHash.toLowerCase()
+    );
+
+    if (duplicateIndex >= 0) {
+      combined[duplicateIndex] = transaction;
+    } else {
+      combined.push(transaction);
+    }
+  }
+
+  combined.sort((a, b) => {
+    const aTime = new Date(
+      a.blockTimestamp || a.createdAt || 0
+    ).getTime();
+    const bTime = new Date(
+      b.blockTimestamp || b.createdAt || 0
+    ).getTime();
+    return bTime - aTime;
+  });
+
+  const pagedTransactions = combined.slice(skip, skip + limit);
+  const total = combined.length > onChainTotal
+    ? combined.length
+    : onChainTotal;
+
   return {
-    transactions,
+    transactions: pagedTransactions,
     pagination: {
       page,
       limit,

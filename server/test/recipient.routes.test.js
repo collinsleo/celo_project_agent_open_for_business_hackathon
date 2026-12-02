@@ -35,7 +35,8 @@ test("authenticated recipients search returns active Celo wallet matches", async
   const recipient = {
     _id: recipientId,
     username: "alice_22",
-    email: "alice@example.com"
+    fullName: "Alice",
+    status: "active"
   };
   let recipientFilter;
   let walletFilter;
@@ -81,7 +82,7 @@ test("authenticated recipients search returns active Celo wallet matches", async
   assert.equal(body.data[0].username, "alice_22");
   assert.equal(body.data[0].walletAddress, "0x633ad9469645eebbb3d0b4be26c46b980fdbb9c4");
   assert.deepEqual(recipientFilter._id, { $ne: currentUserId });
-  assert.equal(recipientFilter.$or[0].username.$regex, "alice_22");
+  assert.equal(recipientFilter.username.$regex, "alice_22");
   assert.deepEqual(walletFilter.user.$in, [recipientId]);
   assert.equal(walletFilter.network, "celo");
   assert.equal(walletFilter.status, "active");

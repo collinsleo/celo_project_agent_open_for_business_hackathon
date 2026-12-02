@@ -3,7 +3,7 @@ import { ArrowDownLeft, ArrowUpRight } from 'lucide-react'
 import { getApiErrorMessage, transactionApi } from '../services/api.js'
 
 function formatAddress(address) {
-  if (!address || address.length < 12) return address || 'Unavailable'
+  if (!address || address.length < 12) return address || '—'
   return `${address.slice(0, 7)}...${address.slice(-5)}`
 }
 

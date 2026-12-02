@@ -83,6 +83,63 @@ export const transactionApi = {
   },
 }
 
+export const recipientApi = {
+  async search(search, config = {}) {
+    const response = await api.get('/recipients/search', {
+      ...config,
+      params: { ...config.params, search },
+    })
+    return response.data
+  },
+}
+
+export const transferApi = {
+  async prepare(payload) {
+    const response = await api.post('/transfers/prepare', payload)
+    return response.data
+  },
+  async approve(transferId) {
+    const response = await api.post(`/transfers/${transferId}/approve`)
+    return response.data
+  },
+}
+
+export const swapApi = {
+  async prepare(payload) {
+    const response = await api.post('/swaps/prepare', payload)
+    return response.data
+  },
+  async getAllowance(swapId) {
+    const response = await api.get(`/swaps/${swapId}/allowance`)
+    return response.data
+  },
+  async prepareApproval(swapId) {
+    const response = await api.post(`/swaps/${swapId}/approval/prepare`)
+    return response.data
+  },
+  async executeApproval(swapId, stage) {
+    const response = await api.post(`/swaps/${swapId}/approval/execute`, {
+      stage,
+      confirmed: true,
+    })
+    return response.data
+  },
+  async execute(swapId) {
+    const response = await api.post(`/swaps/${swapId}/execute`, {
+      confirmed: true,
+    })
+    return response.data
+  },
+  async getStatus(swapId) {
+    const response = await api.get(`/swaps/${swapId}`)
+    return response.data
+  },
+  async getAll(config = {}) {
+    const response = await api.get('/swaps', config)
+    return response.data
+  },
+}
+
 export const portfolioApi = {
   async getSummary(config = {}) {
     const response = await api.get('/portfolio/summary', config)

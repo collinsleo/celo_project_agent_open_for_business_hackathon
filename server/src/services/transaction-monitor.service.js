@@ -1,136 +1,60 @@
-
-const {
-  Interface,
-  formatEther,
-  formatUnits
-} = require("ethers");
-
-const {
-  celoProvider,
-  CELO_CHAIN_ID
-} = require("../config/celo.config");
-
+const { Interface, formatEther, formatUnits } = require("ethers");
+const { celoProvider, CELO_CHAIN_ID } = require("../config/celo.config");
 const Wallet = require("../models/wallet.models");
+const Transfer = require("../models/transfer.modals");
+const Swap = require("../models/swap.models");
 const Transaction = require("../models/transaction.modals");
 const MonitoringState = require("../models/monitoring-state.models");
-
-// USDT contract on Celo Mainnet
-const USDT_CONTRACT_ADDRESS =
-  "0x48065fbbe25f71c9282ddf5e1cd6d6a887483d5e";
-
-// ERC-20 Transfer event definition
-const USDT_INTERFACE = new Interface([
-  "event Transfer(address indexed from, address indexed to, uint256 value)"
-]);
-
-const TRANSFER_TOPIC = USDT_INTERFACE.getEvent("Transfer").topicHash;
+const { reconcileSwapApprovalTransaction } = require("./swap-approval.service");
+const { reconcileSwapTransaction } = require("./swap-execution.service");
 
 const MONITORING_KEY = "celo-mainnet";
+const USDT_ADDRESS = "0x48065fbbe25f71c9282ddf5e1cd6d6a887483d5e";
+const USDT_INTERFACE = new Interface([
+  "event Transfer(address indexed from,address indexed to,uint256 value)"
+]);
+const TRANSFER_TOPIC = USDT_INTERFACE.getEvent("Transfer").topicHash;
 
-const POLLING_INTERVAL = 5000;
-
-let isRunning = false;
 let pollingTimer = null;
+let isRunning = false;
 let isProcessing = false;
-let usdtDecimals = null;
-
-
-// Get or initialize the monitoring checkpoint
+let usdtDecimals = 6;
 
 async function getMonitoringState() {
-  let state = await MonitoringState.findOne({
-    key: MONITORING_KEY
-  });
-
-  if (state) {
-    return state;
-  }
-
+  let state = await MonitoringState.findOne({ key: MONITORING_KEY });
+  if (state) return state;
   const currentBlock = await celoProvider.getBlockNumber();
-
   try {
-    state = await MonitoringState.findOneAndUpdate(
+    return await MonitoringState.findOneAndUpdate(
       { key: MONITORING_KEY },
-      {
-        $setOnInsert: {
-          key: MONITORING_KEY,
-          network: "celo",
-          chainId: CELO_CHAIN_ID,
-          lastProcessedBlock: currentBlock
-        }
-      },
-      {
-        new: true,
-        upsert: true,
-        setDefaultsOnInsert: true
-      }
+      { $setOnInsert: {
+        key: MONITORING_KEY,
+        network: "celo",
+        chainId: CELO_CHAIN_ID,
+        lastProcessedBlock: currentBlock
+      } },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
     );
-
-    console.log(
-      `Transaction monitor initialized at block ${currentBlock}`
-    );
-
-    return state;
   } catch (error) {
-    // Another process may have created the checkpoint first.
     if (error.code === 11000) {
-      state = await MonitoringState.findOne({
-        key: MONITORING_KEY
-      });
-
-      if (state) {
-        return state;
-      }
+      return MonitoringState.findOne({ key: MONITORING_KEY });
     }
-
     throw error;
   }
 }
 
-
-
-// Load all active ZeekPay wallets
-async function getMonitoredWallets() {
-  const wallets = await Wallet.find({
-    network: "celo",
-    status: "active"
-  }).select("_id user address");
-
-  const walletMap = new Map();
-
-  for (const wallet of wallets) {
-    walletMap.set(wallet.address.toLowerCase(), wallet);
-  }
-
-  return walletMap;
+async function getWalletMap() {
+  const wallets = await Wallet.find({ network: "celo", status: "active" })
+    .select("_id user address");
+  const map = new Map();
+  for (const wallet of wallets) map.set(wallet.address.toLowerCase(), wallet);
+  return map;
 }
 
-
-// Save a transaction for a particular ZeekPay wallet
-async function saveWalletActivity({
-  wallet,
-  transactionHash,
-  logIndex = null,
-  asset,
-  tokenAddress = null,
-  from,
-  to,
-  rawAmount,
-  amount,
-  decimals,
-  direction,
-  blockNumber,
-  blockHash,
-  blockTimestamp
-}) {
-  const eventId = [
-    "celo",
-    CELO_CHAIN_ID,
-    transactionHash.toLowerCase(),
-    logIndex === null ? "native" : logIndex,
-    wallet._id.toString()
-  ].join(":");
-
+async function saveWalletActivity({ wallet, transactionHash, logIndex, asset,
+  tokenAddress, from, to, rawAmount, amount, decimals, direction, block }) {
+  const eventId = ["celo", CELO_CHAIN_ID, transactionHash.toLowerCase(),
+    logIndex === null ? "native" : logIndex, wallet._id.toString()].join(":");
   try {
     await Transaction.create({
       user: wallet.user,
@@ -142,267 +66,208 @@ async function saveWalletActivity({
       chainId: CELO_CHAIN_ID,
       asset,
       tokenAddress,
-      from,
-      to,
+      from: from.toLowerCase(),
+      to: to.toLowerCase(),
       rawAmount: rawAmount.toString(),
       amount,
       decimals,
       direction,
-      blockNumber,
-      blockHash,
-      blockTimestamp,
+      blockNumber: block.number,
+      blockHash: block.hash,
+      blockTimestamp: new Date(block.timestamp * 1000),
       confirmations: 1,
       status: "pending"
     });
-
-    console.log(
-      `${asset} ${direction} transaction detected: ${amount}`
-    );
   } catch (error) {
-    // Duplicate records are expected if a block is scanned again.
-    if (error.code === 11000) {
-      return;
-    }
-
-    throw error;
+    if (error.code !== 11000) throw error;
   }
 }
 
-
-// Record an incoming or outgoing transaction
-async function recordTransfer({
-  from,
-  to,
-  transferData,
-  walletMap
-}) {
-  const normalizedFrom = from.toLowerCase();
-  const normalizedTo = to.toLowerCase();
-
-  const senderWallet = walletMap.get(normalizedFrom);
-  const receiverWallet = walletMap.get(normalizedTo);
-
-  // Nothing to record if neither address belongs to ZeekPay.
-  if (!senderWallet && !receiverWallet) {
-    return;
-  }
-
-  // Record outgoing activity.
-  if (senderWallet) {
+async function recordTransfer({ from, to, walletMap, transferData, block }) {
+  const sender = walletMap.get(from.toLowerCase());
+  const receiver = walletMap.get(to.toLowerCase());
+  if (!sender && !receiver) return;
+  if (sender) {
     await saveWalletActivity({
-      wallet: senderWallet,
+      wallet: sender,
       ...transferData,
       direction: "outgoing",
-      from: normalizedFrom,
-      to: normalizedTo
+      from,
+      to,
+      block
     });
   }
-
-  // Record incoming activity.
-  if (receiverWallet && receiverWallet._id.toString() !== senderWallet?._id.toString()) {
+  if (receiver && receiver._id.toString() !== sender?._id.toString()) {
     await saveWalletActivity({
-      wallet: receiverWallet,
+      wallet: receiver,
       ...transferData,
       direction: "incoming",
-      from: normalizedFrom,
-      to: normalizedTo
+      from,
+      to,
+      block
     });
   }
 }
 
+async function processBlock(blockNumber) {
+  const blockTag = `0x${blockNumber.toString(16)}`;
+  const rawBlock = await celoProvider.send("eth_getBlockByNumber", [blockTag, true]);
+  if (!rawBlock) throw new Error(`Unable to retrieve block ${blockNumber}`);
+  const block = {
+    number: Number(BigInt(rawBlock.number)),
+    hash: rawBlock.hash,
+    timestamp: Number(BigInt(rawBlock.timestamp))
+  };
+  const walletMap = await getWalletMap();
 
-// Detect native CELO transfers in a block
-async function monitorCeloTransfers(block, walletMap) {
-  const transactions = block.transactions;
-
-  for (const tx of transactions) {
-    if (!tx.to || tx.value === 0n) {
-      continue;
-    }
-
+  for (const tx of rawBlock.transactions || []) {
+    const value = BigInt(tx.value || "0x0");
+    if (!tx.hash || !tx.from || !tx.to || value === 0n) continue;
     const from = tx.from.toLowerCase();
     const to = tx.to.toLowerCase();
-
-    // Ignore transactions that don't involve ZeekPay wallets.
-    if (!walletMap.has(from) && !walletMap.has(to)) {
-      continue;
-    }
-
-    // Check that the transaction succeeded.
+    if (!walletMap.has(from) && !walletMap.has(to)) continue;
     const receipt = await celoProvider.getTransactionReceipt(tx.hash);
-
-    if (!receipt || receipt.status !== 1) {
-      continue;
-    }
-
+    if (!receipt || receipt.status !== 1) continue;
     await recordTransfer({
       from,
       to,
       walletMap,
+      block,
       transferData: {
         transactionHash: tx.hash,
         asset: "CELO",
-        rawAmount: tx.value.toString(),
-        amount: formatEther(tx.value),
-        decimals: 18,
-        blockNumber: block.number,
-        blockHash: block.hash,
-        blockTimestamp: new Date(block.timestamp * 1000)
+        rawAmount: value,
+        amount: formatEther(value),
+        decimals: 18
       }
     });
   }
-}
 
-
-// Detect USDT transfers using the contract's Transfer events
-async function monitorUsdtTransfers(block, walletMap) {
   const logs = await celoProvider.getLogs({
-    address: USDT_CONTRACT_ADDRESS,
-    fromBlock: block.number,
-    toBlock: block.number,
+    address: USDT_ADDRESS,
+    fromBlock: blockNumber,
+    toBlock: blockNumber,
     topics: [TRANSFER_TOPIC]
   });
-
   for (const log of logs) {
-    const parsedLog = USDT_INTERFACE.parseLog(log);
-
-    if (!parsedLog) {
-      continue;
-    }
-
-    const from = parsedLog.args.from;
-    const to = parsedLog.args.to;
-    const rawAmount = parsedLog.args.value;
-
+    const parsed = USDT_INTERFACE.parseLog(log);
+    if (!parsed) continue;
     await recordTransfer({
-      from,
-      to,
+      from: parsed.args.from,
+      to: parsed.args.to,
       walletMap,
+      block,
       transferData: {
         transactionHash: log.transactionHash,
         logIndex: log.index,
         asset: "USDT",
-        tokenAddress: USDT_CONTRACT_ADDRESS,
-        rawAmount: rawAmount.toString(),
-        amount: formatUnits(rawAmount, usdtDecimals),
-        decimals: usdtDecimals,
-        blockNumber: block.number,
-        blockHash: block.hash,
-        blockTimestamp: new Date(block.timestamp * 1000)
+        tokenAddress: USDT_ADDRESS,
+        rawAmount: parsed.args.value,
+        amount: formatUnits(parsed.args.value, usdtDecimals),
+        decimals: usdtDecimals
       }
     });
   }
-}
-
-
-// Process one blockchain block
-async function processBlock(blockNumber) {
-  const block = await celoProvider.getBlock(blockNumber, true);
-
-  if (!block) {
-    throw new Error(`Unable to retrieve block ${blockNumber}`);
-  }
-
-  const walletMap = await getMonitoredWallets();
-
-  await monitorCeloTransfers(block, walletMap);
-  await monitorUsdtTransfers(block, walletMap);
-
-  // Save checkpoint only after the entire block was processed.
   await MonitoringState.updateOne(
     { key: MONITORING_KEY },
     { $set: { lastProcessedBlock: blockNumber } }
   );
-
-  // console.log(`Processed Celo block ${blockNumber}`);
 }
 
-
-// Check for new blocks
-async function monitorNewBlocks() {
-  if (isProcessing) return;
-
-  isProcessing = true;
-
-  try {
-    const state = await getMonitoringState();
-    const currentBlock = await celoProvider.getBlockNumber();
-
-    for (
-      let blockNumber = state.lastProcessedBlock + 1;
-      blockNumber <= currentBlock;
-      blockNumber++
-    ) {
-      await processBlock(blockNumber);
+async function reconcilePendingTransfers() {
+  const transfers = await Transfer.find({
+    status: "pending",
+    transactionHash: { $ne: null }
+  }).select("_id transactionHash status");
+  for (const transfer of transfers) {
+    try {
+      const receipt = await celoProvider.getTransactionReceipt(transfer.transactionHash);
+      if (!receipt) continue;
+      await Transfer.updateOne(
+        { _id: transfer._id, status: "pending" },
+        { $set: receipt.status === 0
+          ? { status: "failed", failureReason: "The transaction reverted", failedAt: new Date() }
+          : { status: "confirmed", confirmedBlockNumber: Number(receipt.blockNumber), confirmedAt: new Date() }
+        }
+      );
+    } catch (error) {
+      console.error("Transfer monitor reconciliation failed", {
+        transferId: transfer._id.toString(),
+        error: error.message
+      });
     }
-  } catch (error) {
-    console.error("Transaction monitoring error:", error.message);
+  }
+}
+
+async function reconcilePendingSwaps() {
+  const swaps = await Swap.find({
+    status: { $in: ["approval_pending", "pending", "executing"] }
+  }).select("_id status");
+  for (const swap of swaps) {
+    try {
+      if (swap.status === "approval_pending") {
+        await reconcileSwapApprovalTransaction(swap._id);
+      } else {
+        await reconcileSwapTransaction(swap._id);
+      }
+    } catch (error) {
+      console.error("Swap monitor reconciliation failed", {
+        swapId: swap._id.toString(),
+        error: error.message
+      });
+    }
+  }
+}
+
+async function monitorTransactions() {
+  if (isProcessing) return;
+  isProcessing = true;
+  try {
+    const network = await celoProvider.getNetwork();
+    if (Number(network.chainId) === CELO_CHAIN_ID) {
+      const state = await getMonitoringState();
+      const currentBlock = await celoProvider.getBlockNumber();
+      for (let blockNumber = state.lastProcessedBlock + 1; blockNumber <= currentBlock; blockNumber++) {
+        await processBlock(blockNumber);
+      }
+    }
+    await reconcilePendingTransfers();
+    await reconcilePendingSwaps();
   } finally {
     isProcessing = false;
   }
 }
 
-
-// Start the background monitor
 async function startTransactionMonitor() {
   if (isRunning) return;
-
-  try {
-    const network = await celoProvider.getNetwork();
-
-    if (Number(network.chainId) !== CELO_CHAIN_ID) {
-      throw new Error("Transaction monitor connected to the wrong network");
-    }
-
-    // Read USDT decimals once when the monitor starts.
-    const usdtContract = new (require("ethers").Contract)(
-      USDT_CONTRACT_ADDRESS,
-      ["function decimals() view returns (uint8)"],
-      celoProvider
-    );
-
-    usdtDecimals = Number(await usdtContract.decimals());
-
-    await getMonitoringState();
-
-    isRunning = true;
-
-    console.log("Celo transaction monitor started");
-
-    pollingTimer = setInterval(
-      monitorNewBlocks,
-      POLLING_INTERVAL
-    );
-
-    monitorNewBlocks();
-  } catch (error) {
-    isRunning = false;
-    console.error(
-      "Unable to start transaction monitor:",
-      error.message
-    );
-
-    throw error;
+  const network = await celoProvider.getNetwork();
+  if (Number(network.chainId) !== CELO_CHAIN_ID) {
+    throw new Error("Transaction monitor connected to the wrong network");
   }
+  usdtDecimals = 6;
+  isRunning = true;
+  await getMonitoringState();
+  if (!pollingTimer) {
+    pollingTimer = setInterval(() => {
+      monitorTransactions().catch((error) =>
+        console.error("Transaction monitoring error:", error.message)
+      );
+    }, 5000);
+  }
+  await monitorTransactions();
 }
 
-
-// Stop the background monitor
 function stopTransactionMonitor() {
   if (pollingTimer) {
     clearInterval(pollingTimer);
     pollingTimer = null;
   }
-
   isRunning = false;
-
-  console.log("Celo transaction monitor stopped");
 }
-
-
 
 module.exports = {
   startTransactionMonitor,
   stopTransactionMonitor,
-  monitorNewBlocks
+  monitorTransactions,
+  processBlock
 };

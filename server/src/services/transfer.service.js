@@ -5,12 +5,18 @@ const {
   formatUnits,
   formatEther,
   isAddress,
-  getAddress
+  getAddress,
+  keccak256,
+  isHexString,
 } = require("ethers");
+
 
 const Wallet = require("../models/wallet.models");
 const Transfer = require("../models/transfer.modals");
 const ApiError = require("../utils/api-error");
+const {
+  getWalletSigner
+} = require("./wallet.service");
 
 const {
   celoProvider,
@@ -19,6 +25,18 @@ const {
 
 const USDT_CONTRACT_ADDRESS =
   "0x48065fbbe25f71c9282ddf5e1cd6d6a887483d5e";
+
+// ERC-8021 attribution suffix for the Agents Open for Business event.
+// Appended to every Celo Mainnet transaction in this application.
+const CELO_ATTRIBUTION_SUFFIX =
+  "0x63656c6f5f613865336462326238653061110080218021802180218021802180218021";
+
+function appendAttributionSuffix(data) {
+  if (!data || data === "0x") {
+    return CELO_ATTRIBUTION_SUFFIX;
+  }
+  return `${data}${CELO_ATTRIBUTION_SUFFIX.slice(2)}`;
+}
 
 const USDT_ABI = [
   "function balanceOf(address account) view returns (uint256)",
@@ -145,7 +163,8 @@ async function estimateTransferFee({
     estimatedGas = await celoProvider.estimateGas({
       from: senderAddress,
       to: recipientAddress,
-      value: rawAmount
+      value: rawAmount,
+      data: CELO_ATTRIBUTION_SUFFIX
     });
   } else {
     const usdtContract = new Contract(
@@ -162,7 +181,8 @@ async function estimateTransferFee({
 
     estimatedGas = await celoProvider.estimateGas({
       ...transaction,
-      from: senderAddress
+      from: senderAddress,
+      data: appendAttributionSuffix(transaction.data)
     });
   }
 
@@ -383,6 +403,331 @@ async function prepareTransfer(userId, payload) {
   };
 }
 
+
+async function approveAndExecuteTransfer(userId, transferId) {
+  const mongoose = require("mongoose");
+
+  // Validate transfer ID.
+  if (!mongoose.Types.ObjectId.isValid(transferId)) {
+    throw new ApiError(
+      400,
+      "INVALID_TRANSFER_ID",
+      "Invalid transfer ID"
+    );
+  }
+
+  // Confirm Celo Mainnet.
+  const network = await celoProvider.getNetwork();
+
+  if (Number(network.chainId) !== CELO_CHAIN_ID) {
+    throw new ApiError(
+      503,
+      "WRONG_NETWORK",
+      "ZeekPay is not connected to Celo Mainnet"
+    );
+  }
+
+  // Atomically claim the transfer.
+  // Only the owner can approve their own prepared transfer.
+  const transfer = await Transfer.findOneAndUpdate(
+    {
+      _id: transferId,
+      user: userId,
+      status: "prepared",
+      expiresAt: { $gt: new Date() },
+      network: "celo",
+      chainId: CELO_CHAIN_ID
+    },
+    {
+      $set: {
+        status: "executing",
+        approvedAt: new Date(),
+        executionStartedAt: new Date()
+      }
+    },
+    {
+      returnDocument: "after"
+    }
+  );
+
+  if (!transfer) {
+    throw new ApiError(
+      409,
+      "TRANSFER_NOT_APPROVABLE",
+      "Transfer is expired, already approved, or unavailable"
+    );
+  }
+
+  try {
+    // Get the sender wallet.
+    const senderWallet = await Wallet.findOne({
+      _id: transfer.wallet,
+      user: userId,
+      status: "active",
+      network: "celo",
+      chainId: CELO_CHAIN_ID
+    });
+
+    if (!senderWallet) {
+      throw new ApiError(
+        404,
+        "SENDER_WALLET_NOT_FOUND",
+        "Active sender wallet not found"
+      );
+    }
+
+    // Verify the recipient address.
+    if (!isAddress(transfer.recipientAddress)) {
+      throw new ApiError(
+        400,
+        "INVALID_RECIPIENT_ADDRESS",
+        "The saved recipient address is invalid"
+      );
+    }
+
+    const recipientAddress = getAddress(
+      transfer.recipientAddress
+    );
+
+    const senderAddress = getAddress(senderWallet.address);
+
+    if (senderAddress === recipientAddress) {
+      throw new ApiError(
+        400,
+        "INVALID_RECIPIENT",
+        "Sender and recipient addresses cannot be the same"
+      );
+    }
+
+    // Validate stored amount.
+    const rawAmount = BigInt(transfer.rawAmount);
+
+    if (rawAmount <= 0n) {
+      throw new ApiError(
+        400,
+        "INVALID_TRANSFER_AMOUNT",
+        "Transfer amount must be positive"
+      );
+    }
+
+    // Recheck asset decimals and token contract.
+    if (transfer.asset === "CELO") {
+      if (transfer.decimals !== 18 || transfer.tokenAddress) {
+        throw new ApiError(
+          400,
+          "INVALID_TRANSFER_CONFIGURATION",
+          "Invalid CELO transfer configuration"
+        );
+      }
+    } else if (transfer.asset === "USDT") {
+      if (
+        transfer.tokenAddress?.toLowerCase() !==
+        USDT_CONTRACT_ADDRESS.toLowerCase()
+      ) {
+        throw new ApiError(
+          400,
+          "INVALID_TOKEN_CONFIGURATION",
+          "Unsupported USDT contract"
+        );
+      }
+
+      const usdtContract = new Contract(
+        USDT_CONTRACT_ADDRESS,
+        USDT_ABI,
+        celoProvider
+      );
+
+      const currentDecimals = Number(
+        await usdtContract.decimals()
+      );
+
+      if (currentDecimals !== transfer.decimals) {
+        throw new ApiError(
+          400,
+          "TOKEN_DECIMALS_CHANGED",
+          "USDT token configuration has changed"
+        );
+      }
+
+      const usdtBalance = await usdtContract.balanceOf(
+        senderAddress
+      );
+
+      if (usdtBalance < rawAmount) {
+        throw new ApiError(
+          400,
+          "INSUFFICIENT_USDT",
+          "Your USDT balance is now insufficient"
+        );
+      }
+    } else {
+      throw new ApiError(
+        400,
+        "UNSUPPORTED_ASSET",
+        "Unsupported transfer asset"
+      );
+    }
+
+    // Check native CELO balance for amount and gas.
+    const celoBalance = await celoProvider.getBalance(
+      senderAddress
+    );
+
+    // Re-estimate gas using the current network conditions.
+    const fee = await estimateTransferFee({
+      asset: transfer.asset,
+      senderAddress,
+      recipientAddress,
+      rawAmount
+    });
+
+    const requiredCelo =
+      fee.estimatedFeeWei +
+      (transfer.asset === "CELO" ? rawAmount : 0n);
+
+    if (celoBalance < requiredCelo) {
+      throw new ApiError(
+        400,
+        "INSUFFICIENT_CELO_FOR_TRANSFER",
+        "Insufficient CELO for the transfer and network fee"
+      );
+    }
+
+    // Obtain signer only after approval and validation.
+    const signer = await getWalletSigner(
+      userId,
+      celoProvider
+    );
+
+    if (
+      signer.address.toLowerCase() !==
+      senderAddress.toLowerCase()
+    ) {
+      throw new ApiError(
+        500,
+        "SIGNER_MISMATCH",
+        "Signing wallet does not match transfer wallet"
+      );
+    }
+
+    // Build the transaction request without broadcasting it.
+    let transactionRequest;
+
+    if (transfer.asset === "CELO") {
+      transactionRequest = {
+        to: recipientAddress,
+        value: rawAmount,
+        data: CELO_ATTRIBUTION_SUFFIX,
+        gasLimit: fee.gasLimit,
+        gasPrice: fee.gasPrice,
+        chainId: CELO_CHAIN_ID
+      };
+    } else {
+      const usdtContract = new Contract(
+        USDT_CONTRACT_ADDRESS,
+        USDT_ABI,
+        celoProvider
+      );
+
+      const data = usdtContract.interface.encodeFunctionData(
+        "transfer",
+        [recipientAddress, rawAmount]
+      );
+
+      transactionRequest = {
+        to: USDT_CONTRACT_ADDRESS,
+        data: appendAttributionSuffix(data),
+        gasLimit: fee.gasLimit,
+        gasPrice: fee.gasPrice,
+        chainId: CELO_CHAIN_ID
+      };
+    }
+
+    // Populate nonce and other required transaction fields.
+    const populatedTransaction =
+      await signer.populateTransaction(transactionRequest);
+
+    // Sign locally. This does not broadcast the transaction.
+    const signedTransaction =
+      await signer.signTransaction(populatedTransaction);
+
+    // Calculate the transaction hash from the signed transaction.
+    const transactionHash = keccak256(signedTransaction);
+
+    // Save the hash BEFORE broadcasting.
+    // If this database operation fails, do not broadcast.
+    const updateResult = await Transfer.updateOne(
+      {
+        _id: transfer._id,
+        user: userId,
+        status: "executing"
+      },
+      {
+        $set: {
+          transactionHash: transactionHash.toLowerCase(),
+          status: "pending",
+          gasLimit: fee.gasLimit.toString(),
+          gasPriceWei: fee.gasPrice.toString(),
+          estimatedFeeWei: fee.estimatedFeeWei.toString(),
+          estimatedFeeCelo: fee.estimatedFeeCelo
+        }
+      }
+    );
+
+    if (updateResult.modifiedCount !== 1) {
+      throw new ApiError(
+        409,
+        "TRANSFER_STATE_CHANGED",
+        "Unable to secure the transfer before broadcasting"
+      );
+    }
+
+    // Broadcast the exact transaction whose hash we already saved.
+    const transactionResponse =
+      await celoProvider.broadcastTransaction(signedTransaction);
+
+    return {
+      transferId: transfer._id,
+      asset: transfer.asset,
+      amount: transfer.amount,
+      recipientAddress,
+      transactionHash: transactionResponse.hash,
+      network: "celo",
+      status: "pending",
+      message: "Transaction broadcast successfully. Waiting for confirmation."
+    };
+  } catch (error) {
+    // Do not mark a transaction failed if it may already have
+    // been broadcast. Preserve executing state for reconciliation.
+    if (
+      error.transactionHash ||
+      error.code === "TIMEOUT" ||
+      error.code === "NETWORK_ERROR" ||
+      error.code === "SERVER_ERROR"
+    ) {
+      throw error;
+    }
+
+    await Transfer.updateOne(
+      {
+        _id: transfer._id,
+        status: "executing"
+      },
+      {
+        $set: {
+          status: "failed",
+          failureReason: String(error.message).slice(0, 500)
+        }
+      }
+    );
+
+    throw error;
+  }
+}
+
+
 module.exports = {
-  prepareTransfer
+  prepareTransfer,
+  approveAndExecuteTransfer
 };
+

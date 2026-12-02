@@ -7,6 +7,7 @@ import {
   Send,
   Settings,
   WalletCards,
+  ArrowLeftRight,
 } from 'lucide-react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth.js'
@@ -16,6 +17,7 @@ const navigation = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/send', label: 'Send', icon: Send },
   { to: '/receive', label: 'Receive', icon: WalletCards },
+  { to: '/swap', label: 'Swap', icon: ArrowLeftRight },
   { to: '/transactions', label: 'Transactions', icon: ReceiptText },
   { to: '/settings', label: 'Settings', icon: Settings },
 ]
@@ -29,7 +31,7 @@ export default function DashboardShell({ children, title, subtitle }) {
       <aside className="dashboard-sidebar">
         <BrandLogo variant="light" />
         <nav className="sidebar-nav" aria-label="Main navigation">
-          {navigation.slice(0, 4).map(({ to, label, icon: Icon }) => (
+          {navigation.slice(0, 5).map(({ to, label, icon: Icon }) => (
             <NavLink
               key={to}
               to={to}
@@ -84,6 +86,10 @@ export default function DashboardShell({ children, title, subtitle }) {
         <NavLink to="/dashboard" className={({ isActive }) => (isActive ? 'active' : '')}>
           <LayoutDashboard size={20} />
           <span>Home</span>
+        </NavLink>
+        <NavLink to="/swap" className={({ isActive }) => (isActive ? 'active' : '')}>
+          <ArrowLeftRight size={20} />
+          <span>Swap</span>
         </NavLink>
         <NavLink to="/transactions" className={({ isActive }) => (isActive ? 'active' : '')}>
           <Activity size={20} />

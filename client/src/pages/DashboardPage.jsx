@@ -40,11 +40,11 @@ const usdFormatter = new Intl.NumberFormat(undefined, {
 function formatUSD(value) {
   return typeof value === 'number' && Number.isFinite(value)
     ? usdFormatter.format(value)
-    : 'USD value unavailable'
+    : '—'
 }
 
 function formatAddress(address) {
-  if (!address || address.length < 12) return address || 'Unavailable'
+  if (!address || address.length < 12) return address || '—'
   return `${address.slice(0, 7)}...${address.slice(-5)}`
 }
 
@@ -280,7 +280,7 @@ export default function DashboardPage() {
           <Download size={19} />
           <span>Receive</span>
         </Link>
-        <Link className="quick-action" to="/send?coming-soon=swap">
+        <Link className="quick-action" to="/swap">
           <ArrowLeftRight size={19} />
           <span>Swap</span>
         </Link>
@@ -309,15 +309,15 @@ export default function DashboardPage() {
             const asset = portfolioData?.assets[assetInfo.key]
             const unavailable = asset?.available === false
             const amount = unavailable
-              ? 'Not available'
+              ? '—'
               : typeof asset?.balance === 'string'
                 ? `${asset.balance} ${assetInfo.symbol}`
-                : 'Balance unavailable'
+                : '—'
             const usdValue = unavailable
-              ? 'Coming soon'
+              ? '—'
               : typeof asset?.usdValue === 'number' && Number.isFinite(asset.usdValue)
                 ? `Est. ${formatUSD(asset.usdValue)}`
-                : 'USD value unavailable'
+                : '—'
 
             return (
               <Link

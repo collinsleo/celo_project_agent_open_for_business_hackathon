@@ -4,7 +4,7 @@ import { QRCodeSVG } from 'qrcode.react'
 import { useSearchParams } from 'react-router-dom'
 import DashboardShell from '../components/DashboardShell.jsx'
 import RecentTransactions from '../components/RecentTransactions.jsx'
-import { getApiErrorMessage, walletApi } from '../services/api.js'
+import { getApiErrorMessage, portfolioApi, walletApi } from '../services/api.js'
 
 const RECEIVABLE_ASSETS = ['USDT', 'CELO', 'NGN']
 
@@ -24,6 +24,8 @@ export default function ReceivePage() {
   const [copied, setCopied] = useState(false)
   const [copyError, setCopyError] = useState('')
   const [shareError, setShareError] = useState('')
+  const [portfolio, setPortfolio] = useState(null)
+  const [priceLoading, setPriceLoading] = useState(true)
   const walletLoading = selectedAsset !== 'NGN' && walletResult.asset !== selectedAsset
   const activeWallet = walletResult.asset === selectedAsset ? walletResult : null
   const address = selectedAsset === 'NGN' ? '' : activeWallet?.address || ''
@@ -56,6 +58,25 @@ export default function ReceivePage() {
           ? getApiErrorMessage(requestError)
           : requestError?.message || getApiErrorMessage(requestError)
         setWalletResult({ asset: selectedAsset, address: '', error: message })
+      })
+
+    return () => controller.abort()
+  }, [selectedAsset])
+
+  useEffect(() => {
+    if (selectedAsset === 'NGN') return undefined
+
+    const controller = new AbortController()
+    portfolioApi
+      .getSummary({ signal: controller.signal })
+      .then((response) => {
+        if (!controller.signal.aborted) setPortfolio(response?.data || null)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setPortfolio(null)
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setPriceLoading(false)
       })
 
     return () => controller.abort()
@@ -135,6 +156,14 @@ export default function ReceivePage() {
               <div>
                 <strong>Receive {selectedAsset}</strong>
                 <span>{selectedAsset === 'USDT' ? 'Tether USD' : 'Celo'}</span>
+                  <span className="receive-market-price">
+                    {priceLoading
+                      ? 'Loading market price…'
+                      : typeof portfolio?.assets?.[selectedAsset.toLowerCase()]?.usdPrice === 'number'
+                        ? `$${portfolio.assets[selectedAsset.toLowerCase()].usdPrice.toFixed(6)} USD`
+                        : '—'}
+                    {portfolio?.portfolio?.pricesStale ? ' · stale' : ''}
+                  </span>
               </div>
             </div>
             {walletError && <div className="dashboard-error" role="alert">{walletError}</div>}

@@ -13,6 +13,7 @@ import SendPage from './pages/SendPage.jsx'
 import AgentPage from './pages/AgentPage.jsx'
 import SettingsPage from './pages/SettingsPage.jsx'
 import AssetDetailPage from './pages/AssetDetailPage.jsx'
+import SwapPage from './pages/SwapPage.jsx'
 
 function WalletLoadingPage() {
   return (
@@ -147,6 +148,7 @@ function App() {
       <Route path="/transactions" element={<ProtectedPage><TransactionsPage /></ProtectedPage>} />
       <Route path="/receive" element={<ProtectedPage><ReceivePage /></ProtectedPage>} />
       <Route path="/send" element={<ProtectedPage><SendPage /></ProtectedPage>} />
+      <Route path="/swap" element={<ProtectedPage><SwapPage /></ProtectedPage>} />
       <Route path="/agent" element={<ProtectedPage><AgentPage /></ProtectedPage>} />
       <Route path="/settings" element={<ProtectedPage><SettingsPage /></ProtectedPage>} />
       <Route path="/assets/:asset" element={<ProtectedPage><AssetDetailPage /></ProtectedPage>} />

@@ -19,7 +19,8 @@ function queryResult(rows) {
 test("recipient search finds usernames, excludes self, and handles users without usernames", async (t) => {
   const recipientWithoutUsername = {
     _id: "email-only-user",
-    email: "contact@example.com"
+    fullName: "Contact User",
+    status: "active"
   };
   let userQuery;
   t.mock.method(User, "find", (query) => {
@@ -36,10 +37,10 @@ test("recipient search finds usernames, excludes self, and handles users without
   const results = await searchRecipients("current-user", "contact");
 
   assert.equal(userQuery._id.$ne, "current-user");
-  assert.equal(userQuery.$or[0].username.$regex, "contact");
+  assert.equal(userQuery.username.$regex, "contact");
   assert.equal(results.length, 1);
   assert.equal(results[0].username, null);
-  assert.equal(results[0].email, "contact@example.com");
+  assert.equal(results[0].email, undefined);
 });
 
 test("recipient search treats user input as a literal search term", async (t) => {
@@ -51,7 +52,7 @@ test("recipient search treats user input as a literal search term", async (t) =>
 
   await searchRecipients("current-user", "ab.*");
 
-  assert.equal(userQuery.$or[0].username.$regex, "ab\\.\\*");
+  assert.equal(userQuery.username.$regex, "ab\\.\\*");
 });
 
 test("recipient search can find a registered username", async (t) => {
@@ -61,7 +62,8 @@ test("recipient search can find a registered username", async (t) => {
     return queryResult([{
       _id: "username-user",
       username: "alice_22",
-      email: "alice@example.com"
+      fullName: "Alice",
+      status: "active"
     }]);
   });
   t.mock.method(Wallet, "find", () => queryResult([{
@@ -71,6 +73,6 @@ test("recipient search can find a registered username", async (t) => {
 
   const results = await searchRecipients("current-user", "alice_22");
 
-  assert.equal(userQuery.$or[0].username.$regex, "alice_22");
+  assert.equal(userQuery.username.$regex, "alice_22");
   assert.equal(results[0].username, "alice_22");
 });

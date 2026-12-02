@@ -26,15 +26,13 @@ async function searchRecipients(userId, search) {
   }
   const searchPattern = escapeRegex(searchTerm);
 
-  // Find matching users without returning sensitive account data.
+  // Search usernames only and return safe public profile fields.
   const users = await User.find({
     _id: { $ne: userId },
-    $or: [
-      { username: { $regex: searchPattern, $options: "i" } },
-      { email: { $regex: searchPattern, $options: "i" } }
-    ]
+    status: "active",
+    username: { $regex: searchPattern, $options: "i" }
   })
-    .select("_id username email")
+    .select("_id fullName username status")
     .limit(10)
     .lean();
 
@@ -64,8 +62,9 @@ async function searchRecipients(userId, search) {
     .filter(user => walletMap.has(user._id.toString()))
     .map(user => ({
       userId: user._id,
+      fullName: user.fullName,
       username: user.username || null,
-      email: user.email,
+      status: user.status,
       walletAddress: walletMap.get(user._id.toString())
     }));
 }

@@ -40,14 +40,14 @@ const usdFormatter = new Intl.NumberFormat(undefined, {
 function formatUSD(value) {
   return typeof value === 'number' && Number.isFinite(value)
     ? usdFormatter.format(value)
-    : 'Unavailable'
+    : '—'
 }
 
 function getAssetAmount(asset, symbol) {
-  if (asset?.available === false) return 'Not available'
+  if (asset?.available === false) return '—'
   return typeof asset?.balance === 'string'
     ? `${asset.balance} ${symbol}`
-    : 'Balance unavailable'
+    : '—'
 }
 
 export default function AssetDetailPage() {
@@ -88,7 +88,7 @@ export default function AssetDetailPage() {
   }
 
   const unavailable = asset?.available === false
-  const estimatedValue = unavailable ? 'Not available' : formatUSD(asset?.usdValue)
+  const estimatedValue = unavailable ? '—' : formatUSD(asset?.usdValue)
   const balance = getAssetAmount(asset, assetInfo.symbol)
 
   return (
@@ -107,7 +107,7 @@ export default function AssetDetailPage() {
               <span>{assetInfo.name}</span>
             </div>
             <span className={`asset-availability${unavailable ? ' unavailable' : ''}`}>
-              {loading ? 'Loading' : unavailable ? 'Not available' : 'Available'}
+              {loading ? 'Loading' : unavailable ? '—' : 'Available'}
             </span>
           </header>
 
@@ -150,7 +150,7 @@ export default function AssetDetailPage() {
                 <ArrowDownToLine size={17} />
                 <span>Receive</span>
               </Link>
-              <Link className="quick-action" to="/send?coming-soon=swap">
+              <Link className="quick-action" to="/swap">
                 <ArrowLeftRight size={17} />
                 <span>Swap</span>
               </Link>
@@ -170,7 +170,7 @@ export default function AssetDetailPage() {
           </div>
           <div className="asset-network-detail">
             <ShieldCheck size={18} />
-            <div><span>Network</span><strong>{assetKey === 'ngn' ? 'Not available' : 'Celo'}</strong></div>
+            <div><span>Network</span><strong>{assetKey === 'ngn' ? '—' : 'Celo'}</strong></div>
           </div>
           {assetInfo.contractAddress ? (
             <div className="asset-contract">

@@ -4,8 +4,16 @@ import DashboardShell from '../components/DashboardShell.jsx'
 import { getApiErrorMessage, transactionApi } from '../services/api.js'
 
 function formatAddress(address) {
-  if (!address || address.length < 12) return address || 'Unavailable'
+  if (!address || address.length < 12) return address || '—'
   return `${address.slice(0, 7)}...${address.slice(-5)}`
+}
+
+function getDisplayStatus(status) {
+  if (status === 'confirmed') return 'COMPLETED'
+  if (status === 'failed' || status === 'reorged') return 'FAILED'
+  if (status === 'cancelled' || status === 'expired') return 'FAILED'
+  if (status === 'executing' || status === 'pending' || status === 'prepared') return 'PENDING'
+  return String(status || 'PENDING').toUpperCase()
 }
 
 export default function TransactionsPage() {
@@ -15,29 +23,43 @@ export default function TransactionsPage() {
   const [asset, setAsset] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [selectedTransaction, setSelectedTransaction] = useState(null)
 
   useEffect(() => {
-    const controller = new AbortController()
-    const params = { page: pagination.page, limit: 20 }
-    if (direction) params.direction = direction
-    if (asset) params.asset = asset
+    let controller = new AbortController()
+    let intervalId
 
-    transactionApi
-      .getAll(params, { signal: controller.signal })
-      .then((response) => {
-        if (controller.signal.aborted) return
-        setTransactions(response?.data?.transactions || [])
-        setPagination(response?.data?.pagination || { page: 1, totalPages: 1 })
-        setError('')
-      })
-      .catch((requestError) => {
-        if (!controller.signal.aborted) setError(getApiErrorMessage(requestError))
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false)
-      })
+    function loadTransactions(activeController = controller) {
+      const params = { page: pagination.page, limit: 20 }
+      if (direction) params.direction = direction
+      if (asset) params.asset = asset
 
-    return () => controller.abort()
+      return transactionApi
+        .getAll(params, { signal: activeController.signal })
+        .then((response) => {
+          if (activeController.signal.aborted) return
+          setTransactions(response?.data?.transactions || [])
+          setPagination(response?.data?.pagination || { page: 1, totalPages: 1 })
+          setError('')
+        })
+        .catch((requestError) => {
+          if (!activeController.signal.aborted) setError(getApiErrorMessage(requestError))
+        })
+        .finally(() => {
+          if (!activeController.signal.aborted) setLoading(false)
+        })
+    }
+
+    loadTransactions()
+    intervalId = window.setInterval(() => {
+      const pollingController = new AbortController()
+      loadTransactions(pollingController)
+    }, 15000)
+
+    return () => {
+      window.clearInterval(intervalId)
+      controller.abort()
+    }
   }, [pagination.page, direction, asset])
 
   function changeFilter(setter, value) {
@@ -81,8 +103,14 @@ export default function TransactionsPage() {
           <div className="transaction-list transaction-list-full">
             {transactions.map((transaction) => {
               const incoming = transaction.direction === 'incoming'
+              const displayStatus = getDisplayStatus(transaction.status)
               return (
-                <div className="transaction-row" key={transaction._id || transaction.eventId || transaction.transactionHash}>
+                <button
+                  className="transaction-row transaction-row-button"
+                  type="button"
+                  key={transaction._id || transaction.eventId || transaction.transactionHash}
+                  onClick={() => setSelectedTransaction(transaction)}
+                >
                   <div className={`transaction-direction ${incoming ? 'incoming' : 'outgoing'}`}>
                     {incoming ? <ArrowDownLeft size={18} /> : <ArrowUpRight size={18} />}
                   </div>
@@ -91,13 +119,13 @@ export default function TransactionsPage() {
                     <span>{incoming ? 'From' : 'To'} {formatAddress(incoming ? transaction.from : transaction.to)}</span>
                   </div>
                   <div className="transaction-status">
-                    <strong>{transaction.status || 'pending'}</strong>
+                    <strong className={`status-${displayStatus.toLowerCase()}`}>{displayStatus}</strong>
                   </div>
                   <div className="transaction-amount">
                     <strong>{incoming ? '+' : '-'}{transaction.amount} {transaction.asset}</strong>
-                    <span>{transaction.blockTimestamp ? new Date(transaction.blockTimestamp).toLocaleString() : 'Date unavailable'}</span>
+                    <span>{transaction.blockTimestamp ? new Date(transaction.blockTimestamp).toLocaleString() : transaction.createdAt ? new Date(transaction.createdAt).toLocaleString() : '—'}</span>
                   </div>
-                </div>
+                </button>
               )
             })}
           </div>
@@ -127,6 +155,31 @@ export default function TransactionsPage() {
               Next
             </button>
           </div>
+        )}
+
+        {selectedTransaction && (
+          <aside className="transaction-detail-panel" aria-label="Transaction details">
+            <div className="card-heading">
+              <h2>Transaction details</h2>
+              <button type="button" onClick={() => setSelectedTransaction(null)}>Close</button>
+            </div>
+            <dl>
+              <div><dt>Type</dt><dd>{selectedTransaction.direction === 'incoming' ? 'Incoming' : 'Outgoing'}</dd></div>
+              <div><dt>Asset</dt><dd>{selectedTransaction.asset || '—'}</dd></div>
+              <div><dt>Amount</dt><dd>{selectedTransaction.amount ? `${selectedTransaction.amount} ${selectedTransaction.asset}` : '—'}</dd></div>
+              <div><dt>Status</dt><dd>{getDisplayStatus(selectedTransaction.status)}</dd></div>
+              <div><dt>Hash</dt><dd><code>{selectedTransaction.transactionHash || '—'}</code></dd></div>
+            </dl>
+            {selectedTransaction.transactionHash && (
+              <a
+                href={`https://celoscan.io/tx/${selectedTransaction.transactionHash}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                View on Celo explorer
+              </a>
+            )}
+          </aside>
         )}
       </section>
     </DashboardShell>

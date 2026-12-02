@@ -1,0 +1,61 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Verify ZeekPay swap integration",
+			"type": "shell",
+			"command": "npm --prefix server test -- --test-name-pattern=swap",
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Run syntax and swap tests",
+			"type": "shell",
+			"command": "node --check server/src/services/swap-execution.service.js && node --check server/src/services/swap-approval.service.js && node --check server/src/services/transaction-monitor.service.js && node --check server/src/controllers/swap.controller.js && node --check server/src/routes/swap.routes.js && npm --prefix server test -- --test-name-pattern=swap",
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Build frontend and git diff check",
+			"type": "shell",
+			"command": "npm --prefix client run lint && npm --prefix client run build && git --no-pager diff --stat",
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Git status and diff check",
+			"type": "shell",
+			"command": "git --no-pager status --short && git --no-pager diff --stat && git --no-pager diff -- server/src/controllers/swap.controller.js server/src/routes/swap.routes.js server/src/services/swap-execution.service.js server/src/services/transaction-monitor.service.js client/src/pages/SwapPage.jsx client/src/services/api.js",
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Check changed server syntax",
+			"type": "shell",
+			"command": "node --check server/src/services/transaction-monitor.service.js && node --check server/src/services/swap-execution.service.js && node --check server/src/services/swap-approval.service.js && node --check server/src/controllers/swap.controller.js && node --check server/src/routes/swap.routes.js && node --check server/src/models/swap.models.js",
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "build"
+		},
+		{
+			"label": "Run complete backend tests",
+			"type": "shell",
+			"command": "npm --prefix server test",
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		},
+		{
+			"label": "Final swap verification",
+			"type": "shell",
+			"command": "node --check server/src/services/swap-approval.service.js && node --check server/src/services/swap-execution.service.js && node --check server/src/services/transaction-monitor.service.js && node --check server/src/controllers/swap.controller.js && npm --prefix server test && npm --prefix client run lint && npm --prefix client run build && git --no-pager diff --stat",
+			"isBackground": false,
+			"problemMatcher": [],
+			"group": "test"
+		}
+	]
+}

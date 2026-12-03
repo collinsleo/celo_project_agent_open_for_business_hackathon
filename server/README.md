@@ -23,6 +23,7 @@ Required environment variables:
 | `JWT_SECRET` | Secret used to sign access tokens (minimum 32 characters) |
 | `JWT_EXPIRES_IN` | Token lifetime such as `1h`, `30m`, or `7d` (defaults to `1h`) |
 | `WALLET_ENCRYPTION_KEY` | 32-byte wallet encryption key encoded as 64 hexadecimal characters |
+| `GEMINI_API_KEY` | Optional server-only Google AI Studio key for the in-app assistant |
 | `PORT` | HTTP port (defaults to `5000`) |
 | `NODE_ENV` | `development`, `test`, or `production` |
 
@@ -68,6 +69,10 @@ must be at least 12 characters and no more than 72 UTF-8 bytes.
 
 Accepts `email` and `password`, checks the password hash, and returns a bearer
 token and public user profile.
+
+### Agent assistant
+
+The authenticated `POST /api/agent/chat` endpoint accepts `{ "message": "...", "conversationId": "..." }` and returns a saved conversation ID, messages, and assistant reply. Omit `conversationId` to start a conversation. `GET /api/agent/conversations/latest` resumes the current user's most recently updated conversation, and `GET /api/agent/conversations/:conversationId` retrieves only a conversation owned by the authenticated user. Set `GEMINI_API_KEY` on the server to enable chat; the key is never sent to the client. The assistant uses Gemini 3.8 Flash and read-only account tools only.
 
 ### `GET /api/users/me`
 

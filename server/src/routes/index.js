@@ -8,5 +8,6 @@ router.use('/portfolio', require("./portfolio.routes"))
 router.use('/transfers', require("./transfer.routes"))
 router.use('/swaps', require("./swap.routes"))
 router.use('/recipients', require("./recipient.routes"))
+router.use('/agent', require("./agent.routes"))
 
 module.exports = router;

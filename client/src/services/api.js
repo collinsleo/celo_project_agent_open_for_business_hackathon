@@ -83,6 +83,21 @@ export const transactionApi = {
   },
 }
 
+export const agentApi = {
+  async getLatestConversation(config = {}) {
+    const response = await api.get('/agent/conversations/latest', config)
+    return response.data
+  },
+  async getConversation(conversationId, config = {}) {
+    const response = await api.get(`/agent/conversations/${conversationId}`, config)
+    return response.data
+  },
+  async sendMessage(payload) {
+    const response = await api.post('/agent/chat', payload, { timeout: 90000 })
+    return response.data
+  },
+}
+
 export const recipientApi = {
   async search(search, config = {}) {
     const response = await api.get('/recipients/search', {

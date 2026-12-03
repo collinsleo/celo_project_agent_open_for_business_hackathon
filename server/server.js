@@ -27,6 +27,11 @@ const envSchema = Joi.object({
     .pattern(/^\d+[smhd]$/)
     .default("1h"),
 
+  GEMINI_API_KEY: Joi.string()
+    .trim()
+    .allow("")
+    .optional(),
+
   CELO_RPC_URL: Joi.string()
     .uri({ scheme: ["http", "https"] })
     .default("https://forno.celo.org"),
@@ -59,6 +64,7 @@ process.env.JWT_SECRET = config.JWT_SECRET;
 process.env.JWT_EXPIRES_IN = config.JWT_EXPIRES_IN;
 process.env.CELO_RPC_URL = config.CELO_RPC_URL;
 process.env.WALLET_ENCRYPTION_KEY = config.WALLET_ENCRYPTION_KEY;
+if (config.GEMINI_API_KEY) process.env.GEMINI_API_KEY = config.GEMINI_API_KEY;
 
 const app = require("./src/app");
 const connectDB = require("./src/config/database");

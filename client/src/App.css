@@ -1971,7 +1971,10 @@
 }
 
 .agent-chat-shell {
-  min-height: 520px;
+  display: flex;
+  height: min(680px, calc(100dvh - 240px));
+  min-height: 420px;
+  flex-direction: column;
   margin-top: 22px;
   overflow: hidden;
   border: 1px solid #edf1f6;
@@ -2035,19 +2038,29 @@
 }
 
 .agent-chat-body {
-  min-height: 365px;
-  padding: 28px 18px;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  overflow-y: auto;
+  padding: 24px 20px;
   background: #f8fafc;
 }
 
-.agent-preview-message {
+.agent-message {
   display: flex;
-  max-width: 520px;
+  max-width: min(78%, 620px);
   align-items: flex-start;
   gap: 10px;
 }
 
-.agent-preview-message p {
+.agent-message.user {
+  flex-direction: row-reverse;
+  align-self: flex-end;
+}
+
+.agent-message p {
   margin: 0;
   padding: 13px 15px;
   border: 1px solid #edf1f6;
@@ -2056,6 +2069,39 @@
   background: #fff;
   font-size: 13px;
   line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.agent-message.user p {
+  border-color: #dceaff;
+  border-radius: 12px 4px 12px 12px;
+  color: #174a87;
+  background: #edf5ff;
+}
+
+.agent-avatar.user-avatar {
+  color: #176ee4;
+  background: #e5efff;
+}
+
+.agent-loading {
+  margin: auto;
+  color: #75869d;
+  font-size: 13px;
+}
+
+.agent-message .agent-typing {
+  color: #75869d;
+}
+
+.agent-chat-error {
+  margin: 0;
+  padding: 10px 18px;
+  border-top: 1px solid #f2d4d4;
+  color: #a63e3e;
+  background: #fff8f8;
+  font-size: 12px;
 }
 
 .agent-chat-input {
@@ -2085,7 +2131,13 @@
   border: 0;
   border-radius: 9px;
   color: #fff;
+  background: #176ee4;
+  cursor: pointer;
+}
+
+.agent-chat-input button:disabled {
   background: #99baf0;
+  cursor: not-allowed;
 }
 
 .settings-card {
@@ -2510,11 +2562,16 @@
   }
 
   .agent-chat-shell {
-    min-height: calc(100svh - 174px);
+    height: calc(100svh - 190px);
+    min-height: 320px;
   }
 
   .agent-chat-body {
-    min-height: calc(100svh - 330px);
+    padding: 18px 14px;
+  }
+
+  .agent-message {
+    max-width: 92%;
   }
 
   .agent-chat-header b {

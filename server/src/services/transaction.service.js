@@ -1,6 +1,7 @@
 
 const Transaction = require("../models/transaction.modals");
 const Transfer = require("../models/transfer.modals");
+const Swap = require("../models/swap.models");
 const Wallet = require("../models/wallet.models");
 const ApiError = require("../utils/api-error");
 
@@ -127,6 +128,32 @@ async function getUserTransactions(userId, query = {}) {
   };
 }
 
+async function getUserTransactionStatus(userId, transactionHash) {
+  const normalizedHash = transactionHash.toLowerCase();
+  const [transaction, transfer, swap] = await Promise.all([
+    Transaction.findOne({ user: userId, transactionHash: normalizedHash }).lean(),
+    Transfer.findOne({ user: userId, transactionHash: normalizedHash }).lean(),
+    Swap.findOne({ user: userId, transactionHash: normalizedHash }).lean()
+  ]);
+  const record = transfer || swap || transaction;
+
+  if (!record) return null;
+
+  return {
+    transactionHash: normalizedHash,
+    type: transfer ? "transfer" : swap ? "swap" : "wallet activity",
+    asset: record.asset || (swap ? `${swap.tokenIn} to ${swap.tokenOut}` : null),
+    amount: record.amount || (swap ? swap.amountIn : null),
+    status: record.status,
+    failureReason: typeof record.failureReason === "string"
+      ? record.failureReason.slice(0, 300)
+      : null,
+    createdAt: record.createdAt || null,
+    confirmedAt: record.confirmedAt || null
+  };
+}
+
 module.exports = {
-  getUserTransactions
+  getUserTransactions,
+  getUserTransactionStatus
 };

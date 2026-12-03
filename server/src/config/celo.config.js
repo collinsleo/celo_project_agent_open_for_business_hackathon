@@ -1,38 +1,20 @@
 
 const { JsonRpcProvider } = require("ethers");
+const { loadCeloConfig, verifyRpcNetwork } = require("./celo-network-config");
 
-const CELO_RPC_URL =
-  process.env.CELO_RPC_URL || "https://forno.celo.org";
+const celoConfig = loadCeloConfig(process.env);
+const CELO_RPC_URL = celoConfig.rpcUrl;
+const CELO_CHAIN_ID = celoConfig.chainId;
+const celoProvider = new JsonRpcProvider(celoConfig.rpcUrl);
 
-const CELO_CHAIN_ID = 42220;
-
-const celoProvider = new JsonRpcProvider(CELO_RPC_URL);
-
-async function verifyCeloConnection() {
-  try {
-    const network = await celoProvider.getNetwork();
-
-    if (Number(network.chainId) !== CELO_CHAIN_ID) {
-      throw new Error(
-        `Wrong network connected. Expected ${CELO_CHAIN_ID}, received ${network.chainId}`
-      );
-    }
-
-    const blockNumber = await celoProvider.getBlockNumber();
-
-    return {
-      connected: true,
-      network: network.name,
-      chainId: Number(network.chainId),
-      blockNumber
-    };
-  } catch (error) {
-    throw new Error(`Celo connection failed: ${error.message}`);
-  }
+async function verifyCeloConnection(provider = celoProvider) {
+  return verifyRpcNetwork(provider, celoConfig);
 }
 
 module.exports = {
+  celoConfig,
   celoProvider,
   verifyCeloConnection,
-  CELO_CHAIN_ID
+  CELO_CHAIN_ID,
+  CELO_RPC_URL
 };

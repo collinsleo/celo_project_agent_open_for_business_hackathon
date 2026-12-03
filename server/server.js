@@ -27,10 +27,6 @@ const envSchema = Joi.object({
     .pattern(/^\d+[smhd]$/)
     .default("1h"),
 
-  CELO_RPC_URL: Joi.string()
-    .uri({ scheme: ["http", "https"] })
-    .default("https://forno.celo.org"),
-
   WALLET_ENCRYPTION_KEY: Joi.string()
     .pattern(/^[0-9a-fA-F]{64}$/)
     .required()
@@ -57,9 +53,9 @@ process.env.PORT = String(config.PORT);
 process.env.MONGO_URI = config.MONGO_URI;
 process.env.JWT_SECRET = config.JWT_SECRET;
 process.env.JWT_EXPIRES_IN = config.JWT_EXPIRES_IN;
-process.env.CELO_RPC_URL = config.CELO_RPC_URL;
 process.env.WALLET_ENCRYPTION_KEY = config.WALLET_ENCRYPTION_KEY;
 
+const { celoConfig, verifyCeloConnection } = require("./src/config/celo.config");
 const app = require("./src/app");
 const connectDB = require("./src/config/database");
 
@@ -73,6 +69,11 @@ const PORT = config.PORT;
 let server;
 
 async function startServer() {
+  const connection = await verifyCeloConnection();
+  console.log(
+    `Celo ${celoConfig.network} RPC verified on chain ${connection.chainId}`
+  );
+
   // 1. Connect to MongoDB
   await connectDB();
 

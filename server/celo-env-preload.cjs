@@ -1,0 +1,11 @@
+Object.assign(process.env, {
+  CELO_NETWORK: "mainnet",
+  CELO_RPC_URL: "https://forno.celo.org",
+  CELO_CHAIN_ID: "42220",
+  CELO_NATIVE_TOKEN_ADDRESS: "0x471EcE3750Da237f93B8E339c536989b8978a438",
+  CELO_NATIVE_DECIMALS: "18",
+  CELO_USDT_ADDRESS: "0x48065fbbe25f71c9282ddf5e1cd6d6a887483d5e",
+  CELO_USDT_DECIMALS: "6",
+  CELO_EXPLORER_URL: "https://celoscan.io",
+  CELO_SWAP_ENABLED: "true"
+});

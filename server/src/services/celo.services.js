@@ -9,25 +9,15 @@ const {
 
 const {
   celoProvider,
-  CELO_CHAIN_ID
+  CELO_CHAIN_ID,
+  celoConfig
 } = require("../config/celo.config");
-
-// Official USDT contract on Celo Mainnet
-const USDT_CONTRACT_ADDRESS =
-  "0x48065fbbe25f71c9282ddf5e1cd6d6a887483d5e";
 
 // Functions we need from the USDT smart contract
 const USDT_ABI = [
   "function balanceOf(address account) view returns (uint256)",
-  "function decimals() view returns (uint8)",
   "function symbol() view returns (string)"
 ];
-
-const usdtContract = new Contract(
-  USDT_CONTRACT_ADDRESS,
-  USDT_ABI,
-  celoProvider
-);
 
 // Validate wallet address
 function validateWalletAddress(address) {
@@ -52,19 +42,24 @@ async function getCeloBalance(address) {
 }
 
 // Retrieve USDT token balance
-async function getUsdtBalance(address) {
+async function getUsdtBalance(
+  address,
+  config = celoConfig,
+  provider = celoProvider
+) {
   const walletAddress = validateWalletAddress(address);
+  const usdtContract = new Contract(config.usdtAddress, USDT_ABI, provider);
 
-  const [balance, decimals, symbol] = await Promise.all([
+  const [balance, symbol] = await Promise.all([
     usdtContract.balanceOf(walletAddress),
-    usdtContract.decimals(),
     usdtContract.symbol()
   ]);
+  const decimals = config.usdtDecimals;
 
   return {
     symbol,
     balance: formatUnits(balance, decimals),
-    decimals: Number(decimals),
+    decimals,
     rawBalance: balance.toString()
   };
 }

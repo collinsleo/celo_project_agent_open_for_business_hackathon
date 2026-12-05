@@ -29,6 +29,26 @@ const userSchema = new mongoose.Schema(
       required: true,
       select: false
     },
+    agentPasswordHash: {
+      type: String,
+      default: null,
+      select: false
+    },
+    agentPasswordFailedAttempts: {
+      type: Number,
+      default: 0,
+      select: false
+    },
+    agentPasswordLockedUntil: {
+      type: Date,
+      default: null,
+      select: false
+    },
+    agentPasswordVersion: {
+      type: Number,
+      default: 0,
+      select: false
+    },
     accountType: {
       type: String,
       enum: ["individual", "business"],

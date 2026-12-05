@@ -1,5 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { Interface } = require("ethers");
 
 process.env.WALLET_ENCRYPTION_KEY =
   process.env.WALLET_ENCRYPTION_KEY || "11".repeat(32);
@@ -7,10 +8,11 @@ process.env.WALLET_ENCRYPTION_KEY =
 const { celoProvider } = require("../src/config/celo.config");
 const Wallet = require("../src/models/wallet.models");
 const Transaction = require("../src/models/transaction.modals");
+const TransactionSummary = require("../src/models/transaction-summary.models");
 const MonitoringState = require("../src/models/monitoring-state.models");
 const { processBlock } = require("../src/services/transaction-monitor.service");
 
-test("processes raw block transactions that omit nonce", async () => {
+test("processes raw block transactions and records cNGN transfer logs", async (t) => {
   const original = {
     send: celoProvider.send,
     getTransactionReceipt: celoProvider.getTransactionReceipt,
@@ -20,13 +22,22 @@ test("processes raw block transactions that omit nonce", async () => {
     updateMonitoringState: MonitoringState.updateOne
   };
   const walletAddress = "0x0000000000000000000000000000000000000001";
+  const cngnAddress = "0xf6829d7393dae24509eb1e52ee8e572e2e271a4f";
+  const transferInterface = new Interface([
+    "event Transfer(address indexed from,address indexed to,uint256 value)"
+  ]);
+  const encodedCngnTransfer = transferInterface.encodeEventLog(
+    transferInterface.getEvent("Transfer"),
+    ["0x0000000000000000000000000000000000000002", walletAddress, 2_500_000n]
+  );
   const wallet = {
-    _id: { toString: () => "wallet-id" },
-    user: "user-id",
+    _id: { toString: () => "707f1f77bcf86cd799439011" },
+    user: "507f1f77bcf86cd799439011",
     address: walletAddress
   };
   const savedTransactions = [];
   let fetchedBlock;
+  t.mock.method(TransactionSummary, "updateOne", async () => ({ matchedCount: 1, modifiedCount: 1 }));
 
   try {
     celoProvider.send = async (method, params) => {
@@ -54,7 +65,14 @@ test("processes raw block transactions that omit nonce", async () => {
       };
     };
     celoProvider.getTransactionReceipt = async () => ({ status: 1 });
-    celoProvider.getLogs = async () => [];
+    celoProvider.getLogs = async ({ address }) => address.toLowerCase() === cngnAddress
+      ? [{
+          address: cngnAddress,
+          transactionHash: `0x${"d".repeat(64)}`,
+          index: 4,
+          ...encodedCngnTransfer
+        }]
+      : [];
     Wallet.find = () => ({
       select: async () => [wallet]
     });
@@ -68,11 +86,16 @@ test("processes raw block transactions that omit nonce", async () => {
     await processBlock(100);
 
     assert.equal(fetchedBlock, true);
-    assert.equal(savedTransactions.length, 1);
-    assert.equal(savedTransactions[0].asset, "CELO");
-    assert.equal(savedTransactions[0].rawAmount, "1000000000000000000");
-    assert.equal(savedTransactions[0].amount, "1.0");
-    assert.equal(savedTransactions[0].blockNumber, 100);
+    assert.equal(savedTransactions.length, 2);
+    const celoTransfer = savedTransactions.find((transaction) => transaction.asset === "CELO");
+    assert.equal(celoTransfer.rawAmount, "1000000000000000000");
+    assert.equal(celoTransfer.amount, "1.0");
+    assert.equal(celoTransfer.blockNumber, 100);
+    const cngnTransfer = savedTransactions.find((transaction) => transaction.asset === "cNGN");
+    assert.equal(cngnTransfer.tokenAddress, cngnAddress);
+    assert.equal(cngnTransfer.rawAmount, "2500000");
+    assert.equal(cngnTransfer.amount, "2.5");
+    assert.equal(cngnTransfer.decimals, 6);
   } finally {
     celoProvider.send = original.send;
     celoProvider.getTransactionReceipt = original.getTransactionReceipt;

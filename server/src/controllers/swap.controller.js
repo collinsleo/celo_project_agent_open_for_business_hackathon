@@ -6,6 +6,7 @@ const { checkSwapAllowance, reconcileSwapApprovalTransaction } = require("../ser
 const { prepareSwapApproval } = require("../services/swap-approval-preparation.service");
 const { executeSwapApproval } = require("../services/swap-approval-execution.service");
 const { executeSwap, reconcileSwapTransaction } = require("../services/swap-execution.service");
+const { agentPasswordService } = require("../services/agent-password.service");
 
 async function prepareSwapController(req, res, next) {
   try {
@@ -46,6 +47,13 @@ async function prepareSwapApprovalController(req, res, next) {
 
 async function executeSwapApprovalController(req, res, next) {
   try {
+    await agentPasswordService.consumeApprovalAuthorization({
+      userId: req.user.id,
+      kind: "swap-approval",
+      resourceId: req.params.swapId,
+      stage: req.body.stage,
+      token: req.body.authorizationToken
+    });
     const result = await executeSwapApproval({
       userId: req.user.id,
       swapId: req.params.swapId,
@@ -60,6 +68,13 @@ async function executeSwapApprovalController(req, res, next) {
 
 async function executeSwapController(req, res, next) {
   try {
+    await agentPasswordService.consumeApprovalAuthorization({
+      userId: req.user.id,
+      kind: "swap-execute",
+      resourceId: req.params.swapId,
+      stage: null,
+      token: req.body.authorizationToken
+    });
     const result = await executeSwap({
       userId: req.user.id,
       swapId: req.params.swapId,

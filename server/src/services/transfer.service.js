@@ -17,6 +17,7 @@ const ApiError = require("../utils/api-error");
 const {
   getWalletSigner
 } = require("./wallet.service");
+const { upsertTransactionSummary } = require("./transaction-summary.service");
 
 const {
   celoProvider,
@@ -132,7 +133,8 @@ async function resolveRecipient({
 
     return {
       address: getAddress(recipientWallet.address),
-      recipientUser: recipientUserId
+      recipientUser: recipientUserId,
+      recipientWalletId: recipientWallet._id
     };
   }
 
@@ -378,6 +380,52 @@ async function prepareTransfer(userId, payload) {
     expiresAt
   });
 
+  await upsertTransactionSummary({
+    eventId: `zeekpay:transfer:${transfer._id}:sender`,
+    user: transfer.user,
+    wallet: transfer.wallet,
+    operationType: "transfer",
+    direction: "outgoing",
+    asset: transfer.asset,
+    tokenAddress: transfer.tokenAddress,
+    amount: transfer.amount,
+    rawAmount: transfer.rawAmount,
+    decimals: transfer.decimals,
+    transactionHash: null,
+    network: transfer.network,
+    chainId: transfer.chainId,
+    status: "prepared",
+    sourceModel: "Transfer",
+    sourceId: transfer._id,
+    senderAddress: senderWallet.address,
+    recipientAddress: transfer.recipientAddress,
+    occurredAt: transfer.createdAt || new Date()
+  });
+
+  if (transfer.recipientUser) {
+    await upsertTransactionSummary({
+      eventId: `zeekpay:transfer:${transfer._id}:recipient`,
+      user: transfer.recipientUser,
+      wallet: recipient.recipientWalletId,
+      operationType: "transfer",
+      direction: "incoming",
+      asset: transfer.asset,
+      tokenAddress: transfer.tokenAddress,
+      amount: transfer.amount,
+      rawAmount: transfer.rawAmount,
+      decimals: transfer.decimals,
+      transactionHash: null,
+      network: transfer.network,
+      chainId: transfer.chainId,
+      status: "prepared",
+      sourceModel: "Transfer",
+      sourceId: transfer._id,
+      senderAddress: senderWallet.address,
+      recipientAddress: transfer.recipientAddress,
+      occurredAt: transfer.createdAt || new Date()
+    });
+  }
+
   return {
     transfer: {
       id: transfer._id,
@@ -404,10 +452,10 @@ async function prepareTransfer(userId, payload) {
 }
 
 
+
 async function approveAndExecuteTransfer(userId, transferId) {
   const mongoose = require("mongoose");
 
-  // Validate transfer ID.
   if (!mongoose.Types.ObjectId.isValid(transferId)) {
     throw new ApiError(
       400,
@@ -416,7 +464,6 @@ async function approveAndExecuteTransfer(userId, transferId) {
     );
   }
 
-  // Confirm Celo Mainnet.
   const network = await celoProvider.getNetwork();
 
   if (Number(network.chainId) !== CELO_CHAIN_ID) {
@@ -427,8 +474,7 @@ async function approveAndExecuteTransfer(userId, transferId) {
     );
   }
 
-  // Atomically claim the transfer.
-  // Only the owner can approve their own prepared transfer.
+  // Only the owner can claim their own unexpired prepared transfer.
   const transfer = await Transfer.findOneAndUpdate(
     {
       _id: transferId,
@@ -445,9 +491,7 @@ async function approveAndExecuteTransfer(userId, transferId) {
         executionStartedAt: new Date()
       }
     },
-    {
-      returnDocument: "after"
-    }
+    { returnDocument: "after" }
   );
 
   if (!transfer) {
@@ -458,8 +502,10 @@ async function approveAndExecuteTransfer(userId, transferId) {
     );
   }
 
+  let broadcastAttempted = false;
+
   try {
-    // Get the sender wallet.
+    // Retrieve the sender's wallet.
     const senderWallet = await Wallet.findOne({
       _id: transfer.wallet,
       user: userId,
@@ -476,7 +522,48 @@ async function approveAndExecuteTransfer(userId, transferId) {
       );
     }
 
-    // Verify the recipient address.
+    // For internal transfers, retrieve the recipient wallet again.
+    // The `recipient` variable from prepareTransfer is not available here.
+    let recipientWallet = null;
+
+    if (transfer.recipientType === "internal") {
+      if (!transfer.recipientUser) {
+        throw new ApiError(
+          400,
+          "RECIPIENT_REQUIRED",
+          "The internal transfer has no recipient account"
+        );
+      }
+
+      recipientWallet = await Wallet.findOne({
+        user: transfer.recipientUser,
+        network: "celo",
+        chainId: CELO_CHAIN_ID,
+        status: "active"
+      });
+
+      if (!recipientWallet) {
+        throw new ApiError(
+          404,
+          "RECIPIENT_WALLET_NOT_FOUND",
+          "Recipient does not have an active ZeekPay wallet"
+        );
+      }
+
+      // Do not silently redirect a previously prepared payment if
+      // the recipient's active wallet address has changed.
+      if (
+        recipientWallet.address.toLowerCase() !==
+        transfer.recipientAddress.toLowerCase()
+      ) {
+        throw new ApiError(
+          409,
+          "RECIPIENT_WALLET_CHANGED",
+          "The recipient wallet has changed. Prepare the transfer again."
+        );
+      }
+    }
+
     if (!isAddress(transfer.recipientAddress)) {
       throw new ApiError(
         400,
@@ -485,13 +572,10 @@ async function approveAndExecuteTransfer(userId, transferId) {
       );
     }
 
-    const recipientAddress = getAddress(
-      transfer.recipientAddress
-    );
-
+    const recipientAddress = getAddress(transfer.recipientAddress);
     const senderAddress = getAddress(senderWallet.address);
 
-    if (senderAddress === recipientAddress) {
+    if (senderAddress.toLowerCase() === recipientAddress.toLowerCase()) {
       throw new ApiError(
         400,
         "INVALID_RECIPIENT",
@@ -499,7 +583,6 @@ async function approveAndExecuteTransfer(userId, transferId) {
       );
     }
 
-    // Validate stored amount.
     const rawAmount = BigInt(transfer.rawAmount);
 
     if (rawAmount <= 0n) {
@@ -510,7 +593,7 @@ async function approveAndExecuteTransfer(userId, transferId) {
       );
     }
 
-    // Recheck asset decimals and token contract.
+    // Revalidate the asset configuration and current balance.
     if (transfer.asset === "CELO") {
       if (transfer.decimals !== 18 || transfer.tokenAddress) {
         throw new ApiError(
@@ -549,9 +632,7 @@ async function approveAndExecuteTransfer(userId, transferId) {
         );
       }
 
-      const usdtBalance = await usdtContract.balanceOf(
-        senderAddress
-      );
+      const usdtBalance = await usdtContract.balanceOf(senderAddress);
 
       if (usdtBalance < rawAmount) {
         throw new ApiError(
@@ -568,12 +649,8 @@ async function approveAndExecuteTransfer(userId, transferId) {
       );
     }
 
-    // Check native CELO balance for amount and gas.
-    const celoBalance = await celoProvider.getBalance(
-      senderAddress
-    );
+    const celoBalance = await celoProvider.getBalance(senderAddress);
 
-    // Re-estimate gas using the current network conditions.
     const fee = await estimateTransferFee({
       asset: transfer.asset,
       senderAddress,
@@ -593,15 +670,11 @@ async function approveAndExecuteTransfer(userId, transferId) {
       );
     }
 
-    // Obtain signer only after approval and validation.
-    const signer = await getWalletSigner(
-      userId,
-      celoProvider
-    );
+    // Obtain the signer only after all validation succeeds.
+    const signer = await getWalletSigner(userId, celoProvider);
 
     if (
-      signer.address.toLowerCase() !==
-      senderAddress.toLowerCase()
+      signer.address.toLowerCase() !== senderAddress.toLowerCase()
     ) {
       throw new ApiError(
         500,
@@ -610,7 +683,6 @@ async function approveAndExecuteTransfer(userId, transferId) {
       );
     }
 
-    // Build the transaction request without broadcasting it.
     let transactionRequest;
 
     if (transfer.asset === "CELO") {
@@ -643,20 +715,17 @@ async function approveAndExecuteTransfer(userId, transferId) {
       };
     }
 
-    // Populate nonce and other required transaction fields.
     const populatedTransaction =
       await signer.populateTransaction(transactionRequest);
 
-    // Sign locally. This does not broadcast the transaction.
     const signedTransaction =
       await signer.signTransaction(populatedTransaction);
 
-    // Calculate the transaction hash from the signed transaction.
-    const transactionHash = keccak256(signedTransaction);
+    const transactionHash = keccak256(signedTransaction).toLowerCase();
 
-    // Save the hash BEFORE broadcasting.
-    // If this database operation fails, do not broadcast.
-    const updateResult = await Transfer.updateOne(
+    // Save the signed transaction hash while status remains executing.
+    // The monitor must also reconcile executing records with a hash.
+    const hashUpdate = await Transfer.updateOne(
       {
         _id: transfer._id,
         user: userId,
@@ -664,8 +733,7 @@ async function approveAndExecuteTransfer(userId, transferId) {
       },
       {
         $set: {
-          transactionHash: transactionHash.toLowerCase(),
-          status: "pending",
+          transactionHash,
           gasLimit: fee.gasLimit.toString(),
           gasPriceWei: fee.gasPrice.toString(),
           estimatedFeeWei: fee.estimatedFeeWei.toString(),
@@ -674,56 +742,140 @@ async function approveAndExecuteTransfer(userId, transferId) {
       }
     );
 
-    if (updateResult.modifiedCount !== 1) {
+    if (hashUpdate.modifiedCount !== 1) {
       throw new ApiError(
         409,
         "TRANSFER_STATE_CHANGED",
-        "Unable to secure the transfer before broadcasting"
+        "Unable to secure the signed transfer before broadcasting"
       );
     }
 
-    // Broadcast the exact transaction whose hash we already saved.
+    // From this point onward, a network error may be ambiguous:
+    // the node may have accepted the transaction even if the response
+    // does not reach us. Preserve executing + hash for reconciliation.
+    broadcastAttempted = true;
+
     const transactionResponse =
       await celoProvider.broadcastTransaction(signedTransaction);
+
+    if (
+      transactionResponse.hash.toLowerCase() !== transactionHash
+    ) {
+      throw new Error("Broadcast transaction hash did not match signed transaction hash");
+    }
+
+    // Only mark pending after the node accepts the broadcast.
+    const pendingUpdate = await Transfer.updateOne(
+      {
+        _id: transfer._id,
+        user: userId,
+        status: "executing",
+        transactionHash
+      },
+      {
+        $set: {
+          status: "pending"
+        }
+      }
+    );
+
+    if (pendingUpdate.modifiedCount !== 1) {
+      // The hash is still saved. The monitor can recover this record.
+      console.error(
+        "Transfer broadcast succeeded but pending status update did not match:",
+        transfer._id.toString()
+      );
+    }
+
+    // Summary records are secondary to the blockchain broadcast.
+    // A summary failure must not make a successful broadcast look failed.
+    try {
+      await upsertTransactionSummary({
+        eventId: `zeekpay:transfer:${transfer._id}:sender`,
+        user: transfer.user,
+        wallet: transfer.wallet,
+        operationType: "transfer",
+        direction: "outgoing",
+        asset: transfer.asset,
+        tokenAddress: transfer.tokenAddress,
+        amount: transfer.amount,
+        rawAmount: transfer.rawAmount,
+        decimals: transfer.decimals,
+        transactionHash,
+        network: transfer.network,
+        chainId: transfer.chainId,
+        status: "pending",
+        sourceModel: "Transfer",
+        sourceId: transfer._id,
+        senderAddress: senderWallet.address,
+        recipientAddress,
+        occurredAt: transfer.createdAt || new Date()
+      });
+
+      if (recipientWallet) {
+        await upsertTransactionSummary({
+          eventId: `zeekpay:transfer:${transfer._id}:recipient`,
+          user: transfer.recipientUser,
+          wallet: recipientWallet._id,
+          operationType: "transfer",
+          direction: "incoming",
+          asset: transfer.asset,
+          tokenAddress: transfer.tokenAddress,
+          amount: transfer.amount,
+          rawAmount: transfer.rawAmount,
+          decimals: transfer.decimals,
+          transactionHash,
+          network: transfer.network,
+          chainId: transfer.chainId,
+          status: "pending",
+          sourceModel: "Transfer",
+          sourceId: transfer._id,
+          senderAddress: senderWallet.address,
+          recipientAddress,
+          occurredAt: transfer.createdAt || new Date()
+        });
+      }
+    } catch (summaryError) {
+      console.error(
+        "Transfer was broadcast, but transaction summary update failed:",
+        summaryError
+      );
+    }
 
     return {
       transferId: transfer._id,
       asset: transfer.asset,
       amount: transfer.amount,
       recipientAddress,
-      transactionHash: transactionResponse.hash,
+      transactionHash,
       network: "celo",
       status: "pending",
-      message: "Transaction broadcast successfully. Waiting for confirmation."
+      message: "Transaction broadcast successfully. Waiting for blockchain confirmation."
     };
   } catch (error) {
-    // Do not mark a transaction failed if it may already have
-    // been broadcast. Preserve executing state for reconciliation.
-    if (
-      error.transactionHash ||
-      error.code === "TIMEOUT" ||
-      error.code === "NETWORK_ERROR" ||
-      error.code === "SERVER_ERROR"
-    ) {
-      throw error;
-    }
-
-    await Transfer.updateOne(
-      {
-        _id: transfer._id,
-        status: "executing"
-      },
-      {
-        $set: {
-          status: "failed",
-          failureReason: String(error.message).slice(0, 500)
+    // Before broadcast was attempted, failure is definite.
+    // After broadcast was attempted, preserve the hash and executing
+    // state because the transaction may already be on-chain.
+    if (!broadcastAttempted) {
+      await Transfer.updateOne(
+        {
+          _id: transfer._id,
+          user: userId,
+          status: "executing"
+        },
+        {
+          $set: {
+            status: "failed",
+            failureReason: String(error.message).slice(0, 500)
+          }
         }
-      }
-    );
+      );
+    }
 
     throw error;
   }
 }
+
 
 
 module.exports = {

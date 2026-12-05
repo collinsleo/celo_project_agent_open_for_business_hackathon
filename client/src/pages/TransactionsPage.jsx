@@ -77,6 +77,7 @@ export default function TransactionsPage() {
             <select value={asset} onChange={(event) => changeFilter(setAsset, event.target.value)}>
               <option value="">All assets</option>
               <option value="USDT">USDT</option>
+              <option value="cNGN">cNGN</option>
               <option value="CELO">CELO</option>
             </select>
           </label>

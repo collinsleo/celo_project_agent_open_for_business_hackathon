@@ -9,5 +9,7 @@ router.use('/transfers', require("./transfer.routes"))
 router.use('/swaps', require("./swap.routes"))
 router.use('/recipients', require("./recipient.routes"))
 router.use('/agent', require("./agent.routes"))
+router.use('/agent-security', require("./agent-security.routes"))
+router.use('/textile-fx', require("./textile-fx.routes"))
 
 module.exports = router;

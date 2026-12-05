@@ -1,3 +1,4 @@
+
 const mongoose = require("mongoose");
 const { formatUnits, parseUnits } = require("ethers");
 
@@ -43,6 +44,7 @@ function validateInput({ userId, tokenIn, tokenOut, amountIn, slippageBps }) {
 
   const inputSymbol = tokenIn.trim().toUpperCase();
   const outputSymbol = tokenOut.trim().toUpperCase();
+
   if (
     !(
       (inputSymbol === "CELO" && outputSymbol === "USDT") ||
@@ -65,8 +67,12 @@ function validateInput({ userId, tokenIn, tokenOut, amountIn, slippageBps }) {
   }
 
   let rawAmountIn;
+
   try {
-    rawAmountIn = parseUnits(amountIn.trim(), ASSETS[inputSymbol].decimals);
+    rawAmountIn = parseUnits(
+      amountIn.trim(),
+      ASSETS[inputSymbol].decimals
+    );
   } catch (error) {
     throw new ApiError(
       400,
@@ -104,7 +110,10 @@ function validateInput({ userId, tokenIn, tokenOut, amountIn, slippageBps }) {
 }
 
 function getRawBalance(balance, symbol) {
-  if (typeof balance?.rawBalance !== "string" || !/^\d+$/.test(balance.rawBalance)) {
+  if (
+    typeof balance?.rawBalance !== "string" ||
+    !/^\d+$/.test(balance.rawBalance)
+  ) {
     throw new ApiError(
       503,
       "BALANCE_UNAVAILABLE",
@@ -126,7 +135,13 @@ async function prepareSwap({
     inputSymbol,
     outputSymbol,
     rawAmountIn
-  } = validateInput({ userId, tokenIn, tokenOut, amountIn, slippageBps });
+  } = validateInput({
+    userId,
+    tokenIn,
+    tokenOut,
+    amountIn,
+    slippageBps
+  });
 
   const wallet = await Wallet.findOne({
     user: userId,
@@ -143,23 +158,25 @@ async function prepareSwap({
     );
   }
 
-  const quote = await getSwapQuote({
-    tokenIn: inputSymbol,
-    tokenOut: outputSymbol,
-    amountIn: amountIn.trim(),
-    slippageBps
-  });
-
-  let walletBalances;
-  try {
-    walletBalances = await getWalletBalances(wallet.address);
-  } catch (error) {
+  // Start both independent blockchain requests together.
+  // Balance errors retain their original API error handling.
+  const balancesPromise = getWalletBalances(wallet.address).catch(error => {
     throw new ApiError(
       503,
       "BALANCE_UNAVAILABLE",
       `Unable to retrieve wallet balances: ${error.message}`
     );
-  }
+  });
+
+  const [quote, walletBalances] = await Promise.all([
+    getSwapQuote({
+      tokenIn: inputSymbol,
+      tokenOut: outputSymbol,
+      amountIn: amountIn.trim(),
+      slippageBps
+    }),
+    balancesPromise
+  ]);
 
   if (
     walletBalances.network !== "celo" ||
@@ -173,6 +190,7 @@ async function prepareSwap({
   }
 
   const inputBalance = walletBalances.assets[inputSymbol.toLowerCase()];
+
   const inputDecimals = inputSymbol === "CELO"
     ? ASSETS.CELO.decimals
     : Number(inputBalance?.decimals);
@@ -186,6 +204,7 @@ async function prepareSwap({
   }
 
   const availableInputRaw = getRawBalance(inputBalance, inputSymbol);
+
   if (availableInputRaw < rawAmountIn) {
     throw new ApiError(
       400,
@@ -200,12 +219,20 @@ async function prepareSwap({
   );
 
   const outputDecimals = ASSETS[outputSymbol].decimals;
+
   let quotedAmountOutRaw;
   let minAmountOutRaw;
 
   try {
-    quotedAmountOutRaw = parseUnits(quote.estimatedAmountOut, outputDecimals);
-    minAmountOutRaw = parseUnits(quote.minAmountOut, outputDecimals);
+    quotedAmountOutRaw = parseUnits(
+      quote.estimatedAmountOut,
+      outputDecimals
+    );
+
+    minAmountOutRaw = parseUnits(
+      quote.minAmountOut,
+      outputDecimals
+    );
   } catch (error) {
     throw new ApiError(
       502,
@@ -215,6 +242,7 @@ async function prepareSwap({
   }
 
   const quotedAt = new Date(quote.quotedAt);
+
   if (Number.isNaN(quotedAt.getTime())) {
     throw new ApiError(
       502,
@@ -223,7 +251,10 @@ async function prepareSwap({
     );
   }
 
-  const expiresAt = new Date(quotedAt.getTime() + SWAP_EXPIRY_MILLISECONDS);
+  const expiresAt = new Date(
+    quotedAt.getTime() + SWAP_EXPIRY_MILLISECONDS
+  );
+
   const swap = new Swap({
     user: userId,
     wallet: wallet._id,

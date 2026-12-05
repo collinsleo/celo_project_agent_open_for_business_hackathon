@@ -14,7 +14,7 @@ const app = express();
 app.use(helmet());
 
 // Allow frontend communication
-app.use(cors());
+app.use(cors({ exposedHeaders: ["X-Agent-Chat-Session"] }));
 
 // Parse incoming JSON requests
 app.use(express.json({ limit: "10kb" }));

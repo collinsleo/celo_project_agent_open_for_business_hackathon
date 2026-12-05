@@ -1,3 +1,4 @@
+
 const {
   Contract,
   formatUnits,
@@ -8,10 +9,12 @@ const {
   celoProvider,
   CELO_CHAIN_ID
 } = require("../config/celo.config");
+
 const ApiError = require("../utils/api-error");
 
 const FACTORY_ADDRESS =
   "0xAfE208a311B21f13EF87E33A90049fC17A7acDEc";
+
 const QUOTER_V2_ADDRESS =
   "0x82825d0554fA07f7FC52Ab63c961F330fdEFa8E8";
 
@@ -27,6 +30,8 @@ const ASSETS = {
 };
 
 const FEE_TIERS = [100, 500, 3000, 10000];
+const FEE_TIER_CONCURRENCY = 2;
+
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 
 const FACTORY_ABI = [
@@ -62,6 +67,7 @@ function normalizeAssetSymbol(symbol, fieldName) {
   }
 
   const normalized = symbol.trim().toUpperCase();
+
   if (!Object.prototype.hasOwnProperty.call(ASSETS, normalized)) {
     throw new ApiError(
       400,
@@ -73,7 +79,12 @@ function normalizeAssetSymbol(symbol, fieldName) {
   return normalized;
 }
 
-function validateSwapInput({ tokenIn, tokenOut, amountIn, slippageBps }) {
+function validateSwapInput({
+  tokenIn,
+  tokenOut,
+  amountIn,
+  slippageBps
+}) {
   const inputSymbol = normalizeAssetSymbol(tokenIn, "tokenIn");
   const outputSymbol = normalizeAssetSymbol(tokenOut, "tokenOut");
 
@@ -90,7 +101,10 @@ function validateSwapInput({ tokenIn, tokenOut, amountIn, slippageBps }) {
     );
   }
 
-  if (typeof amountIn !== "string" || !/^\d+(\.\d+)?$/.test(amountIn.trim())) {
+  if (
+    typeof amountIn !== "string" ||
+    !/^\d+(\.\d+)?$/.test(amountIn.trim())
+  ) {
     throw new ApiError(
       400,
       "INVALID_SWAP_AMOUNT",
@@ -99,8 +113,12 @@ function validateSwapInput({ tokenIn, tokenOut, amountIn, slippageBps }) {
   }
 
   let rawAmountIn;
+
   try {
-    rawAmountIn = parseUnits(amountIn.trim(), ASSETS[inputSymbol].decimals);
+    rawAmountIn = parseUnits(
+      amountIn.trim(),
+      ASSETS[inputSymbol].decimals
+    );
   } catch (error) {
     throw new ApiError(
       400,
@@ -137,28 +155,40 @@ function validateSwapInput({ tokenIn, tokenOut, amountIn, slippageBps }) {
   };
 }
 
-async function assertNetworkAndTokenDecimals(blockNumber, inputSymbol, outputSymbol) {
-  const network = await celoProvider.getNetwork();
-  if (Number(network.chainId) !== CELO_CHAIN_ID) {
-    throw new ApiError(
-      503,
-      "WRONG_NETWORK",
-      `Swap quotes require Celo Mainnet (chain ID ${CELO_CHAIN_ID})`
-    );
-  }
+async function assertTokenDecimals(
+  blockNumber,
+  inputSymbol,
+  outputSymbol
+) {
+  const symbols = [...new Set([inputSymbol, outputSymbol])];
 
-  for (const symbol of new Set([inputSymbol, outputSymbol])) {
-    const token = new Contract(
-      ASSETS[symbol].address,
-      ERC20_ABI,
-      celoProvider
-    );
-    const decimals = Number(await token.decimals({ blockTag: blockNumber }));
-    if (decimals !== ASSETS[symbol].decimals) {
+  const results = await Promise.all(
+    symbols.map(async symbol => {
+      const token = new Contract(
+        ASSETS[symbol].address,
+        ERC20_ABI,
+        celoProvider
+      );
+
+      const decimals = Number(
+        await token.decimals({
+          blockTag: blockNumber
+        })
+      );
+
+      return {
+        symbol,
+        decimals
+      };
+    })
+  );
+
+  for (const result of results) {
+    if (result.decimals !== ASSETS[result.symbol].decimals) {
       throw new ApiError(
         502,
         "TOKEN_DECIMALS_MISMATCH",
-        `${symbol} token decimals do not match the configured value`
+        `${result.symbol} token decimals do not match the configured value`
       );
     }
   }
@@ -177,7 +207,9 @@ async function quotePool({
     tokenIn.address,
     tokenOut.address,
     feeTier,
-    { blockTag: blockNumber }
+    {
+      blockTag: blockNumber
+    }
   );
 
   if (poolAddress.toLowerCase() === ZERO_ADDRESS.toLowerCase()) {
@@ -188,7 +220,11 @@ async function quotePool({
     };
   }
 
-  const poolCode = await celoProvider.getCode(poolAddress, blockNumber);
+  const poolCode = await celoProvider.getCode(
+    poolAddress,
+    blockNumber
+  );
+
   if (poolCode === "0x") {
     return {
       feeTier,
@@ -198,7 +234,12 @@ async function quotePool({
     };
   }
 
-  const pool = new Contract(poolAddress, POOL_ABI, celoProvider);
+  const pool = new Contract(
+    poolAddress,
+    POOL_ABI,
+    celoProvider
+  );
+
   const [token0, token1, actualFee, liquidity] = await Promise.all([
     pool.token0({ blockTag: blockNumber }),
     pool.token1({ blockTag: blockNumber }),
@@ -210,6 +251,7 @@ async function quotePool({
     tokenIn.address.toLowerCase(),
     tokenOut.address.toLowerCase()
   ]);
+
   if (
     !expectedTokens.has(token0.toLowerCase()) ||
     !expectedTokens.has(token1.toLowerCase()) ||
@@ -249,7 +291,9 @@ async function quotePool({
       fee: feeTier,
       sqrtPriceLimitX96: 0
     },
-    { blockTag: blockNumber }
+    {
+      blockTag: blockNumber
+    }
   );
 
   if (quote.amountOut <= 0n) {
@@ -270,16 +314,31 @@ async function quotePool({
   };
 }
 
-async function getSwapQuote({ tokenIn, tokenOut, amountIn, slippageBps }) {
+async function getSwapQuote({
+  tokenIn,
+  tokenOut,
+  amountIn,
+  slippageBps
+}) {
   const {
     inputSymbol,
     outputSymbol,
     rawAmountIn
-  } = validateSwapInput({ tokenIn, tokenOut, amountIn, slippageBps });
+  } = validateSwapInput({
+    tokenIn,
+    tokenOut,
+    amountIn,
+    slippageBps
+  });
 
   let network;
+  let blockNumber;
+
   try {
-    network = await celoProvider.getNetwork();
+    [network, blockNumber] = await Promise.all([
+      celoProvider.getNetwork(),
+      celoProvider.getBlockNumber()
+    ]);
   } catch (error) {
     throw new ApiError(
       503,
@@ -296,12 +355,17 @@ async function getSwapQuote({ tokenIn, tokenOut, amountIn, slippageBps }) {
     );
   }
 
-  let blockNumber;
   try {
-    blockNumber = await celoProvider.getBlockNumber();
-    await assertNetworkAndTokenDecimals(blockNumber, inputSymbol, outputSymbol);
+    await assertTokenDecimals(
+      blockNumber,
+      inputSymbol,
+      outputSymbol
+    );
   } catch (error) {
-    if (error instanceof ApiError) throw error;
+    if (error instanceof ApiError) {
+      throw error;
+    }
+
     throw new ApiError(
       503,
       "CELO_RPC_UNAVAILABLE",
@@ -309,16 +373,21 @@ async function getSwapQuote({ tokenIn, tokenOut, amountIn, slippageBps }) {
     );
   }
 
-  const [factoryCode, quoterCode] = await Promise.all([
-    celoProvider.getCode(FACTORY_ADDRESS, blockNumber),
-    celoProvider.getCode(QUOTER_V2_ADDRESS, blockNumber)
-  ]).catch((error) => {
+  let factoryCode;
+  let quoterCode;
+
+  try {
+    [factoryCode, quoterCode] = await Promise.all([
+      celoProvider.getCode(FACTORY_ADDRESS, blockNumber),
+      celoProvider.getCode(QUOTER_V2_ADDRESS, blockNumber)
+    ]);
+  } catch (error) {
     throw new ApiError(
       503,
       "CELO_RPC_UNAVAILABLE",
       `Unable to inspect Uniswap deployments: ${getErrorMessage(error)}`
     );
-  });
+  }
 
   if (factoryCode === "0x" || quoterCode === "0x") {
     throw new ApiError(
@@ -328,27 +397,61 @@ async function getSwapQuote({ tokenIn, tokenOut, amountIn, slippageBps }) {
     );
   }
 
-  const factory = new Contract(FACTORY_ADDRESS, FACTORY_ABI, celoProvider);
-  const quoter = new Contract(QUOTER_V2_ADDRESS, QUOTER_V2_ABI, celoProvider);
+  const factory = new Contract(
+    FACTORY_ADDRESS,
+    FACTORY_ABI,
+    celoProvider
+  );
+
+  const quoter = new Contract(
+    QUOTER_V2_ADDRESS,
+    QUOTER_V2_ABI,
+    celoProvider
+  );
+
   const inputAsset = ASSETS[inputSymbol];
   const outputAsset = ASSETS[outputSymbol];
+
   const diagnostics = [];
   const successfulQuotes = [];
 
-  for (const feeTier of FEE_TIERS) {
-    try {
-      const result = await quotePool({
-        factory,
-        quoter,
-        tokenIn: inputAsset,
-        tokenOut: outputAsset,
-        rawAmountIn,
-        feeTier,
-        blockNumber
-      });
+  // Process fee tiers in small concurrent batches to reduce RPC waiting
+  // without overwhelming the provider with all route checks at once.
+  for (
+    let index = 0;
+    index < FEE_TIERS.length;
+    index += FEE_TIER_CONCURRENCY
+  ) {
+    const feeTierBatch = FEE_TIERS.slice(
+      index,
+      index + FEE_TIER_CONCURRENCY
+    );
 
+    const batchResults = await Promise.all(
+      feeTierBatch.map(async feeTier => {
+        try {
+          return await quotePool({
+            factory,
+            quoter,
+            tokenIn: inputAsset,
+            tokenOut: outputAsset,
+            rawAmountIn,
+            feeTier,
+            blockNumber
+          });
+        } catch (error) {
+          return {
+            feeTier,
+            status: "failed",
+            reason: getErrorMessage(error)
+          };
+        }
+      })
+    );
+
+    for (const result of batchResults) {
       diagnostics.push({
-        feeTier,
+        feeTier: result.feeTier,
         poolAddress: result.poolAddress || null,
         status: result.status,
         ...(result.reason ? { reason: result.reason } : {})
@@ -357,19 +460,16 @@ async function getSwapQuote({ tokenIn, tokenOut, amountIn, slippageBps }) {
       if (result.status === "quoted") {
         successfulQuotes.push(result);
       }
-    } catch (error) {
-      diagnostics.push({
-        feeTier,
-        status: "failed",
-        reason: getErrorMessage(error)
-      });
     }
   }
 
   if (successfulQuotes.length === 0) {
     const summary = diagnostics
-      .map(({ feeTier, status, reason }) => `${feeTier}: ${status}${reason ? ` (${reason})` : ""}`)
+      .map(({ feeTier, status, reason }) =>
+        `${feeTier}: ${status}${reason ? ` (${reason})` : ""}`
+      )
       .join("; ");
+
     throw new ApiError(
       502,
       "SWAP_ROUTE_UNAVAILABLE",
@@ -380,22 +480,32 @@ async function getSwapQuote({ tokenIn, tokenOut, amountIn, slippageBps }) {
 
   successfulQuotes.sort((a, b) => {
     if (a.rawAmountOut === b.rawAmountOut) return 0;
+
     return a.rawAmountOut > b.rawAmountOut ? -1 : 1;
   });
 
   const bestQuote = successfulQuotes[0];
+
   const rawMinAmountOut =
-    bestQuote.rawAmountOut * BigInt(10000 - slippageBps) / 10000n;
+    bestQuote.rawAmountOut *
+    BigInt(10000 - slippageBps) /
+    10000n;
 
   return {
     tokenIn: inputSymbol,
     tokenOut: outputSymbol,
-    amountIn: formatUnits(rawAmountIn, inputAsset.decimals),
+    amountIn: formatUnits(
+      rawAmountIn,
+      inputAsset.decimals
+    ),
     estimatedAmountOut: formatUnits(
       bestQuote.rawAmountOut,
       outputAsset.decimals
     ),
-    minAmountOut: formatUnits(rawMinAmountOut, outputAsset.decimals),
+    minAmountOut: formatUnits(
+      rawMinAmountOut,
+      outputAsset.decimals
+    ),
     slippageBps,
     feeTier: bestQuote.feeTier,
     poolAddress: bestQuote.poolAddress,

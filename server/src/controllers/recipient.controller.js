@@ -5,8 +5,8 @@ const {
 
 const sendSuccess = require("../utils/api-response");
 
-
 async function searchRecipientsController(req, res, next) {
+  try {
     const recipients = await searchRecipients(
       req.user.id,
       req.query.search
@@ -15,8 +15,10 @@ async function searchRecipientsController(req, res, next) {
     return sendSuccess(res, {
       message: "Recipients retrieved successfully",
       data: recipients
-    }); 
- 
+    });
+  } catch (error) {
+    next(error);
+  }
 }
 
 module.exports = {

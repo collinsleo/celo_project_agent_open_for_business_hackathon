@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { AtSign, Check, CircleAlert, LoaderCircle, LogOut, Mail, Save, UserRound, X } from 'lucide-react'
+import { AtSign, Check, CircleAlert, LoaderCircle, LockKeyhole, LogOut, Mail, Save, UserRound, X } from 'lucide-react'
 import DashboardShell from '../components/DashboardShell.jsx'
 import { useAuth } from '../hooks/useAuth.js'
-import { getApiErrorMessage, userApi } from '../services/api.js'
+import { getApiErrorMessage, setAgentChatSessionToken, userApi } from '../services/api.js'
 
 function isValidUsername(value) {
   return /^[a-z0-9_]{3,20}$/.test(value)
@@ -15,6 +15,11 @@ export default function SettingsPage() {
   const [availability, setAvailability] = useState({ status: 'idle', message: '' })
   const [saveError, setSaveError] = useState('')
   const [isSaving, setIsSaving] = useState(false)
+  const [agentPasswordStatus, setAgentPasswordStatus] = useState(null)
+  const [agentPasswordForm, setAgentPasswordForm] = useState({ currentPassword: '', password: '', confirmPassword: '' })
+  const [agentPasswordError, setAgentPasswordError] = useState('')
+  const [agentPasswordMessage, setAgentPasswordMessage] = useState('')
+  const [agentPasswordLoading, setAgentPasswordLoading] = useState(false)
   const normalizedUsername = username.trim().toLowerCase()
   const displayedAvailability = !normalizedUsername
     ? { status: 'idle', message: '' }
@@ -69,6 +74,18 @@ export default function SettingsPage() {
     }
   }, [normalizedUsername, savedUsername])
 
+  useEffect(() => {
+    const controller = new AbortController()
+    userApi.getAgentPasswordStatus({ signal: controller.signal })
+      .then((response) => {
+        if (!controller.signal.aborted) setAgentPasswordStatus(response?.data || null)
+      })
+      .catch((requestError) => {
+        if (!controller.signal.aborted) setAgentPasswordError(getApiErrorMessage(requestError))
+      })
+    return () => controller.abort()
+  }, [])
+
   function handleUsernameChange(event) {
     setUsername(event.target.value)
     setSaveError('')
@@ -109,6 +126,46 @@ export default function SettingsPage() {
       }
     } finally {
       setIsSaving(false)
+    }
+  }
+
+  function handleAgentPasswordChange(event) {
+    setAgentPasswordForm((current) => ({ ...current, [event.target.name]: event.target.value }))
+    setAgentPasswordError('')
+    setAgentPasswordMessage('')
+  }
+
+  async function handleAgentPasswordSave(event) {
+    event.preventDefault()
+    if (agentPasswordLoading) return
+    setAgentPasswordLoading(true)
+    setAgentPasswordError('')
+    setAgentPasswordMessage('')
+    try {
+      const payload = agentPasswordStatus?.hasAgentPassword
+        ? {
+            currentPassword: agentPasswordForm.currentPassword,
+            newPassword: agentPasswordForm.password,
+            confirmPassword: agentPasswordForm.confirmPassword,
+          }
+        : {
+            password: agentPasswordForm.password,
+            confirmPassword: agentPasswordForm.confirmPassword,
+          }
+      const response = agentPasswordStatus?.hasAgentPassword
+        ? await userApi.changeAgentPassword(payload)
+        : await userApi.createAgentPassword(payload)
+      setAgentPasswordStatus(response?.data || { hasAgentPassword: true })
+      setAgentPasswordForm({ currentPassword: '', password: '', confirmPassword: '' })
+      setAgentPasswordMessage(agentPasswordStatus?.hasAgentPassword
+        ? 'Agent Password changed. Unlock sessions have been revoked.'
+        : 'Agent Password created.')
+      setAgentChatSessionToken(null)
+      window.dispatchEvent(new CustomEvent('zeekpay:agent-locked'))
+    } catch (requestError) {
+      setAgentPasswordError(getApiErrorMessage(requestError))
+    } finally {
+      setAgentPasswordLoading(false)
     }
   }
 
@@ -178,6 +235,71 @@ export default function SettingsPage() {
             {isSaving ? 'Saving…' : 'Save username'}
           </button>
         </form>
+        <section className="settings-agent-password" aria-labelledby="agent-password-title">
+          <div className="settings-agent-password-heading">
+            <LockKeyhole size={19} aria-hidden="true" />
+            <div>
+              <h2 id="agent-password-title">Agent Password</h2>
+              <p>Required to unlock AI chat and authorize each transaction.</p>
+            </div>
+          </div>
+          {agentPasswordStatus === null ? (
+            <p className="settings-agent-password-status" role="status">Checking Agent Password status…</p>
+          ) : (
+            <form className="settings-agent-password-form" onSubmit={handleAgentPasswordSave}>
+              {agentPasswordStatus.hasAgentPassword && (
+                <label>
+                  Current Agent Password
+                  <input
+                    type="password"
+                    name="currentPassword"
+                    value={agentPasswordForm.currentPassword}
+                    onChange={handleAgentPasswordChange}
+                    autoComplete="current-password"
+                    maxLength={72}
+                    required
+                    disabled={agentPasswordLoading}
+                  />
+                </label>
+              )}
+              <label>
+                {agentPasswordStatus.hasAgentPassword ? 'New Agent Password' : 'Create Agent Password'}
+                <input
+                  type="password"
+                  name="password"
+                  value={agentPasswordForm.password}
+                  onChange={handleAgentPasswordChange}
+                  autoComplete="new-password"
+                  minLength={12}
+                  maxLength={72}
+                  required
+                  disabled={agentPasswordLoading}
+                />
+              </label>
+              <label>
+                Confirm Agent Password
+                <input
+                  type="password"
+                  name="confirmPassword"
+                  value={agentPasswordForm.confirmPassword}
+                  onChange={handleAgentPasswordChange}
+                  autoComplete="new-password"
+                  minLength={12}
+                  maxLength={72}
+                  required
+                  disabled={agentPasswordLoading}
+                />
+              </label>
+              <p className="settings-agent-password-hint">Use 12–72 characters with uppercase and lowercase letters, a number, and a symbol.</p>
+              {agentPasswordError && <p className="field-error" role="alert">{agentPasswordError}</p>}
+              {agentPasswordMessage && <p className="settings-agent-password-success" role="status"><Check size={15} />{agentPasswordMessage}</p>}
+              <button type="submit" className="settings-username-save" disabled={agentPasswordLoading}>
+                {agentPasswordLoading ? <LoaderCircle size={16} /> : <Save size={16} />}
+                {agentPasswordLoading ? 'Saving…' : agentPasswordStatus.hasAgentPassword ? 'Change Agent Password' : 'Create Agent Password'}
+              </button>
+            </form>
+          )}
+        </section>
         <button className="settings-logout" type="button" onClick={signOut}>
           <LogOut size={17} /> Logout
         </button>

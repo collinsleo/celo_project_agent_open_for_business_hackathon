@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { Bot, Send, UserRound } from 'lucide-react'
+import { Bot, LockKeyhole, Send, UserRound } from 'lucide-react'
 import DashboardShell from '../components/DashboardShell.jsx'
-import { agentApi, getApiErrorMessage } from '../services/api.js'
+import { agentApi, agentSecurityApi, getApiErrorMessage, setAgentChatSessionToken } from '../services/api.js'
 
 export default function AgentPage() {
   const [conversationId, setConversationId] = useState(null)
@@ -9,28 +9,116 @@ export default function AgentPage() {
   const [draft, setDraft] = useState('')
   const [loading, setLoading] = useState(true)
   const [sending, setSending] = useState(false)
+  const [unlocked, setUnlocked] = useState(false)
+  const [unlockPassword, setUnlockPassword] = useState('')
+  const [unlocking, setUnlocking] = useState(false)
   const [error, setError] = useState('')
+  const [unlockError, setUnlockError] = useState('')
   const messageListRef = useRef(null)
+  const lastActivityRef = useRef(0)
 
-  useEffect(() => {
+  async function loadConversation() {
+    setLoading(true)
     const controller = new AbortController()
-
-    agentApi.getLatestConversation({ signal: controller.signal })
-      .then((response) => {
-        const conversation = response.data
-        if (!conversation) return
+    try {
+      const response = await agentApi.getLatestConversation({ signal: controller.signal })
+      const conversation = response.data
+      if (conversation) {
         setConversationId(conversation.conversationId)
         setMessages(conversation.messages || [])
-      })
-      .catch((requestError) => {
-        if (!controller.signal.aborted) setError(getApiErrorMessage(requestError))
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false)
-      })
-
+      }
+    } catch (requestError) {
+      setError(getApiErrorMessage(requestError))
+    } finally {
+      setLoading(false)
+    }
     return () => controller.abort()
+  }
+
+  async function unlockAgent(event) {
+    event.preventDefault()
+    if (!unlockPassword || unlocking) return
+    setUnlocking(true)
+    setUnlockError('')
+    try {
+      await agentSecurityApi.unlockChat(unlockPassword)
+      setUnlockPassword('')
+      setUnlocked(true)
+      setError('')
+      lastActivityRef.current = Date.now()
+      await loadConversation()
+    } catch (requestError) {
+      setUnlockPassword('')
+      setUnlockError(getApiErrorMessage(requestError))
+    } finally {
+      setUnlocking(false)
+    }
+  }
+
+  useEffect(() => {
+    function handleLocked() {
+      setAgentChatSessionToken(null)
+      setUnlocked(false)
+      setUnlockPassword('')
+      setConversationId(null)
+      setMessages([])
+      setError('')
+      setUnlockError('Your Agent session locked. Enter your Agent Password to continue.')
+    }
+    window.addEventListener('zeekpay:agent-locked', handleLocked)
+    return () => window.removeEventListener('zeekpay:agent-locked', handleLocked)
   }, [])
+
+  useEffect(() => {
+    if (!unlocked) return undefined
+    let active = true
+    let refreshAt = Date.now()
+    let lockTimer
+
+    function scheduleLock() {
+      window.clearTimeout(lockTimer)
+      lockTimer = window.setTimeout(() => {
+        window.dispatchEvent(new CustomEvent('zeekpay:agent-locked'))
+      }, 10 * 60 * 1000)
+    }
+
+    scheduleLock()
+
+    async function recordActivity() {
+      if (!active) return
+      lastActivityRef.current = Date.now()
+      scheduleLock()
+      if (Date.now() - refreshAt >= 45_000) {
+        refreshAt = Date.now()
+        try {
+          await agentSecurityApi.refreshChat()
+        } catch (requestError) {
+          if (requestError?.response?.status === 423) {
+            window.dispatchEvent(new CustomEvent('zeekpay:agent-locked'))
+          }
+        }
+      }
+    }
+
+    function handleVisibility() {
+      if (document.visibilityState === 'visible' && Date.now() - lastActivityRef.current >= 10 * 60 * 1000) {
+        window.dispatchEvent(new CustomEvent('zeekpay:agent-locked'))
+      }
+    }
+
+    window.addEventListener('pointerdown', recordActivity)
+    window.addEventListener('keydown', recordActivity)
+    window.addEventListener('touchstart', recordActivity)
+    document.addEventListener('visibilitychange', handleVisibility)
+    return () => {
+      active = false
+      window.clearTimeout(lockTimer)
+      window.removeEventListener('pointerdown', recordActivity)
+      window.removeEventListener('keydown', recordActivity)
+      window.removeEventListener('touchstart', recordActivity)
+      document.removeEventListener('visibilitychange', handleVisibility)
+    }
+  }, [unlocked])
 
   useEffect(() => {
     const messageList = messageListRef.current
@@ -40,7 +128,7 @@ export default function AgentPage() {
   async function sendMessage(event) {
     event.preventDefault()
     const message = draft.trim()
-    if (!message || sending || loading) return
+    if (!message || sending || loading || !unlocked) return
 
     const localId = `${Date.now()}-${Math.random()}`
     setDraft('')
@@ -68,6 +156,30 @@ export default function AgentPage() {
 
   return (
     <DashboardShell title="ZeekPay AI Agent" subtitle="Wallet answers and recent activity, in plain language.">
+      {!unlocked ? (
+        <section className="agent-lock-shell" aria-labelledby="agent-lock-title">
+          <div className="agent-lock-icon"><LockKeyhole size={23} /></div>
+          <h2 id="agent-lock-title">Agent locked</h2>
+          <p>Verify your Agent Password to open private account assistance.</p>
+          <form onSubmit={unlockAgent}>
+            <label htmlFor="agent-unlock-password">Agent Password</label>
+            <input
+              id="agent-unlock-password"
+              type="password"
+              value={unlockPassword}
+              onChange={(event) => setUnlockPassword(event.target.value)}
+              autoComplete="current-password"
+              maxLength={72}
+              required
+              disabled={unlocking}
+            />
+            {unlockError && <p className="field-error" role="alert">{unlockError}</p>}
+            <button type="submit" className="send-submit-button" disabled={unlocking || !unlockPassword}>
+              {unlocking ? 'Unlocking…' : 'Unlock Agent'}
+            </button>
+          </form>
+        </section>
+      ) : (
       <section className="agent-chat-shell" aria-label="ZeekPay Agent chat">
         <div className="agent-chat-header">
           <div className="agent-avatar"><Bot size={21} /></div>
@@ -116,6 +228,7 @@ export default function AgentPage() {
           </button>
         </form>
       </section>
+      )}
     </DashboardShell>
   )
 }

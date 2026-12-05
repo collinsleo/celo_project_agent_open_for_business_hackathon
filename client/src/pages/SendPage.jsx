@@ -3,6 +3,7 @@ import { ArrowLeft, Camera, Check, CircleAlert, LoaderCircle, ScanLine, X } from
 import { Html5QrcodeScanner } from 'html5-qrcode'
 import { Link } from 'react-router-dom'
 import DashboardShell from '../components/DashboardShell.jsx'
+import AgentPasswordPrompt from '../components/AgentPasswordPrompt.jsx'
 import {
   getApiErrorMessage,
   portfolioApi,
@@ -190,13 +191,13 @@ export default function SendPage() {
     }
   }
 
-  async function approveTransfer() {
+  async function approveTransfer(authorizationToken) {
     if (!review?.id || approveLoading) return
     setApproveLoading(true)
     setError('')
 
     try {
-      const response = await transferApi.approve(review.id)
+      const response = await transferApi.approve(review.id, authorizationToken)
       const result = response?.data
       if (!result?.transactionHash) {
         throw new Error('The server returned no transaction hash.')
@@ -460,9 +461,13 @@ export default function SendPage() {
               <button type="button" disabled={approveLoading} onClick={() => setReview(null)}>
                 <ArrowLeft size={17} /> Cancel
               </button>
-              <button className="confirm" type="button" disabled={approveLoading} onClick={approveTransfer}>
-                {approveLoading ? <><LoaderCircle size={17} /> Signing &amp; broadcasting…</> : 'Confirm'}
-              </button>
+              <AgentPasswordPrompt
+                kind="transfer"
+                resourceId={review.id}
+                actionLabel="Verify password and send"
+                disabled={approveLoading}
+                onAuthorized={approveTransfer}
+              />
             </div>
           </section>
         </div>

@@ -6,6 +6,7 @@ const {
 
 const ApiError = require("../utils/api-error");
 const sendSuccess = require("../utils/api-response");
+const { agentPasswordService } = require("../services/agent-password.service");
 
 async function prepareTransferController(req, res, next) {
   try {
@@ -53,6 +54,14 @@ async function approveTransferController(req, res, next) {
         "Transfer ID is required"
       );
     }
+
+    await agentPasswordService.consumeApprovalAuthorization({
+      userId: req.user.id,
+      kind: "transfer",
+      resourceId: transferId,
+      stage: null,
+      token: req.body?.authorizationToken
+    });
 
     const result = await approveAndExecuteTransfer(
       req.user.id,

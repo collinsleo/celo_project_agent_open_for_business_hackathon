@@ -32,6 +32,23 @@ const envSchema = Joi.object({
     .allow("")
     .optional(),
 
+  TEXTILE_API_KEY: Joi.string()
+    .trim()
+    .allow("")
+    .optional(),
+
+  CELO_MONITOR_BACKFILL_BLOCKS: Joi.number()
+    .integer()
+    .min(0)
+    .max(100000)
+    .default(5000),
+
+  CELO_MONITOR_CONFIRMATIONS: Joi.number()
+    .integer()
+    .min(1)
+    .max(100)
+    .default(3),
+
   CELO_RPC_URL: Joi.string()
     .uri({ scheme: ["http", "https"] })
     .default("https://forno.celo.org"),
@@ -65,6 +82,9 @@ process.env.JWT_EXPIRES_IN = config.JWT_EXPIRES_IN;
 process.env.CELO_RPC_URL = config.CELO_RPC_URL;
 process.env.WALLET_ENCRYPTION_KEY = config.WALLET_ENCRYPTION_KEY;
 if (config.GEMINI_API_KEY) process.env.GEMINI_API_KEY = config.GEMINI_API_KEY;
+if (config.TEXTILE_API_KEY) process.env.TEXTILE_API_KEY = config.TEXTILE_API_KEY;
+process.env.CELO_MONITOR_BACKFILL_BLOCKS = String(config.CELO_MONITOR_BACKFILL_BLOCKS);
+process.env.CELO_MONITOR_CONFIRMATIONS = String(config.CELO_MONITOR_CONFIRMATIONS);
 
 const app = require("./src/app");
 const connectDB = require("./src/config/database");

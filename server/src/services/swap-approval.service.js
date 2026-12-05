@@ -76,6 +76,35 @@ async function checkSwapAllowance({ userId, swapId }) {
   const requiredAllowanceRaw = BigInt(swap.amountInRaw);
   const allowanceSufficient = currentAllowance >= requiredAllowanceRaw;
 
+  // If the blockchain already has sufficient allowance,
+  // synchronize the MongoDB approval state.
+  if (
+    allowanceSufficient &&
+    swap.status === "prepared" &&
+    swap.approvalStatus === "required"
+  ) {
+    await Swap.updateOne(
+      {
+        _id: swap._id,
+        user: userId,
+        status: "prepared",
+        approvalStatus: "required",
+        expiresAt: { $gt: new Date() }
+      },
+      {
+        $set: {
+          approvalStatus: "approved",
+          approvalConfirmedAt: new Date()
+        }
+      }
+    );
+  }
+
+  // Reload the record so the response reflects its actual saved state.
+  const updatedSwap = await Swap.findOne({
+    _id: swap._id,
+    user: userId
+  });
   return {
     swapId: swap._id.toString(),
     tokenIn: swap.tokenIn,
@@ -85,10 +114,10 @@ async function checkSwapAllowance({ userId, swapId }) {
     requiredAllowanceRaw: requiredAllowanceRaw.toString(),
     approvalRequired: !allowanceSufficient,
     allowanceSufficient,
-    swapStatus: swap.status,
-    approvalStatus: swap.approvalStatus,
-    approvalResetStatus: swap.approvalResetStatus,
-    transactionHash: swap.transactionHash || null
+    swapStatus: updatedSwap.status,
+    approvalStatus: updatedSwap.approvalStatus,
+    approvalResetStatus: updatedSwap.approvalResetStatus,
+    transactionHash: updatedSwap.transactionHash || null
   };
 }
 

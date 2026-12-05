@@ -1,3 +1,4 @@
+
 const {
   Contract,
   keccak256,
@@ -17,13 +18,16 @@ const {
 const swapApprovalService = require("./swap-approval.service");
 
 const ROUTER_ADDRESS = "0x5615CDAb10dc425a742d643d949a7F474C01abc4";
+
 const ASSET_ADDRESSES = {
   CELO: "0x471EcE3750Da237f93B8E339c536989b8978a438",
   USDT: "0x48065fbbe25f71c9282ddf5e1cd6d6a887483d5e"
 };
+
 const ERC20_APPROVE_ABI = [
   "function approve(address spender, uint256 amount) returns (bool)"
 ];
+
 const CELO_ATTRIBUTION_SUFFIX =
   "0x63656c6f5f613865336462326238653061110080218021802180218021802180218021";
 
@@ -31,6 +35,7 @@ function isAllowanceResetEnabled() {
   const setting = String(
     process.env.SWAP_ALLOWANCE_RESET_ENABLED ?? "true"
   ).toLowerCase();
+
   return !["false", "0", "off"].includes(setting);
 }
 
@@ -38,15 +43,20 @@ function appendAttributionSuffix(data) {
   if (!data || data === "0x") {
     return CELO_ATTRIBUTION_SUFFIX;
   }
+
   return `${data}${CELO_ATTRIBUTION_SUFFIX.slice(2)}`;
 }
 
 function getErrorMessage(error) {
-  return error.shortMessage || error.reason || error.message || String(error);
+  return error?.shortMessage ||
+    error?.reason ||
+    error?.message ||
+    String(error);
 }
 
 function isExpired(swap) {
   const expiresAt = new Date(swap.expiresAt).getTime();
+
   return !Number.isFinite(expiresAt) || expiresAt <= Date.now();
 }
 
@@ -60,6 +70,7 @@ async function prepareApprovalTransaction({
     ERC20_APPROVE_ABI,
     celoProvider
   );
+
   let transaction;
 
   try {
@@ -67,16 +78,18 @@ async function prepareApprovalTransaction({
       ROUTER_ADDRESS,
       amount
     );
+
     transaction.data = appendAttributionSuffix(transaction.data);
   } catch (error) {
     throw new ApiError(
       503,
       "APPROVAL_TRANSACTION_PREPARATION_FAILED",
-      `Unable to prepare the token approval transaction: ${getErrorMessage(error)}`
+      `Unable to prepare approval transaction: ${getErrorMessage(error)}`
     );
   }
 
   let gasEstimate;
+
   try {
     gasEstimate = await celoProvider.estimateGas({
       ...transaction,
@@ -87,23 +100,26 @@ async function prepareApprovalTransaction({
     throw new ApiError(
       503,
       "APPROVAL_GAS_ESTIMATION_FAILED",
-      `Unable to estimate approval transaction gas: ${getErrorMessage(error)}`
+      `Unable to estimate approval gas: ${getErrorMessage(error)}`
     );
   }
 
   const gasLimit = (gasEstimate * 120n + 99n) / 100n;
+
   let feeData;
+
   try {
     feeData = await celoProvider.getFeeData();
   } catch (error) {
     throw new ApiError(
       503,
       "GAS_PRICE_UNAVAILABLE",
-      `Unable to retrieve Celo network fee data: ${getErrorMessage(error)}`
+      `Unable to retrieve network fee data: ${getErrorMessage(error)}`
     );
   }
 
   const gasPrice = feeData.maxFeePerGas ?? feeData.gasPrice;
+
   if (gasPrice === null || gasPrice === undefined || gasPrice <= 0n) {
     throw new ApiError(
       503,
@@ -113,14 +129,16 @@ async function prepareApprovalTransaction({
   }
 
   const estimatedFeeWei = gasLimit * gasPrice;
+
   let celoBalanceWei;
+
   try {
     celoBalanceWei = await celoProvider.getBalance(walletAddress);
   } catch (error) {
     throw new ApiError(
       503,
       "BALANCE_UNAVAILABLE",
-      `Unable to retrieve the wallet's CELO balance: ${getErrorMessage(error)}`
+      `Unable to retrieve CELO balance: ${getErrorMessage(error)}`
     );
   }
 
@@ -143,7 +161,11 @@ async function prepareApprovalTransaction({
 }
 
 async function getOwnedSwapAndWallet({ userId, swapId }) {
-  const swap = await Swap.findOne({ _id: swapId, user: userId });
+  const swap = await Swap.findOne({
+    _id: swapId,
+    user: userId
+  });
+
   if (!swap) {
     throw new ApiError(404, "SWAP_NOT_FOUND", "Swap not found");
   }
@@ -152,6 +174,7 @@ async function getOwnedSwapAndWallet({ userId, swapId }) {
     _id: swap.wallet,
     user: userId
   });
+
   if (!wallet) {
     throw new ApiError(
       404,
@@ -159,6 +182,7 @@ async function getOwnedSwapAndWallet({ userId, swapId }) {
       "The wallet associated with this swap was not found"
     );
   }
+
   if (wallet.status !== "active") {
     throw new ApiError(
       403,
@@ -166,6 +190,7 @@ async function getOwnedSwapAndWallet({ userId, swapId }) {
       "The wallet associated with this swap is not active"
     );
   }
+
   if (
     wallet.network !== "celo" ||
     wallet.chainId !== CELO_CHAIN_ID ||
@@ -178,6 +203,7 @@ async function getOwnedSwapAndWallet({ userId, swapId }) {
       "The swap wallet must be active on Celo Mainnet"
     );
   }
+
   if (
     typeof wallet.address !== "string" ||
     !isAddress(wallet.address)
@@ -185,7 +211,7 @@ async function getOwnedSwapAndWallet({ userId, swapId }) {
     throw new ApiError(
       500,
       "INVALID_WALLET_ADDRESS",
-      "The wallet associated with this swap has an invalid address"
+      "The swap wallet address is invalid"
     );
   }
 
@@ -216,7 +242,9 @@ function getClaimFilter({ userId, swapId, stage }) {
             $in: ["not_required", "required"]
           }
         },
-        { approvalResetStatus: { $exists: false } }
+        {
+          approvalResetStatus: { $exists: false }
+        }
       ]
     };
   }
@@ -236,7 +264,9 @@ function getClaimFilter({ userId, swapId, stage }) {
           $in: ["not_checked", "not_required", "required"]
         }
       },
-      { approvalStatus: { $exists: false } }
+      {
+        approvalStatus: { $exists: false }
+      }
     ]
   };
 }
@@ -244,6 +274,7 @@ function getClaimFilter({ userId, swapId, stage }) {
 async function releaseUnsubmittedClaim({ swap, stage, error }) {
   const message = String(getErrorMessage(error)).slice(0, 500);
   const expired = error.code === "SWAP_EXPIRED";
+
   const set = {
     status: expired
       ? "expired"
@@ -290,15 +321,25 @@ async function markAllowanceSufficient({
       { approvalResetStatus: { $nin: ["pending", "submitting"] } }
     ]
   };
-  let updateResult = await Swap.updateOne(
-    { ...baseFilter, approvalStatus: "confirmed" },
-    { $set: { status: "prepared" } }
+
+  let result = await Swap.updateOne(
+    {
+      ...baseFilter,
+      approvalStatus: "confirmed"
+    },
+    {
+      $set: { status: "prepared" }
+    }
   );
-  let matched = updateResult.matchedCount ?? updateResult.modifiedCount;
+
+  let matched = result.matchedCount ?? result.modifiedCount;
 
   if (matched !== 1) {
-    updateResult = await Swap.updateOne(
-      { ...baseFilter, approvalStatus: { $ne: "confirmed" } },
+    result = await Swap.updateOne(
+      {
+        ...baseFilter,
+        approvalStatus: { $ne: "confirmed" }
+      },
       {
         $set: {
           status: "prepared",
@@ -306,7 +347,8 @@ async function markAllowanceSufficient({
         }
       }
     );
-    matched = updateResult.matchedCount ?? updateResult.modifiedCount;
+
+    matched = result.matchedCount ?? result.modifiedCount;
   }
 
   if (matched !== 1) {
@@ -328,6 +370,60 @@ async function markAllowanceSufficient({
   };
 }
 
+async function returnPendingApproval({
+  swapId,
+  userId,
+  stage,
+  transactionHash,
+  amount
+}) {
+  const latestSwap = await Swap.findOne({
+    _id: swapId,
+    user: userId
+  }).select(
+    "status approvalStatus approvalResetStatus approvalTransactionHash approvalResetTransactionHash"
+  );
+
+  let message;
+
+  if (latestSwap?.status === "failed") {
+    message = "Approval failed. The swap was not executed.";
+  } else if (latestSwap?.status === "expired") {
+    message = "The quote expired during approval. Prepare a new quote.";
+  } else if (
+    stage === "reset" &&
+    latestSwap?.approvalResetStatus === "confirmed"
+  ) {
+    message = "Allowance reset confirmed. Exact-amount approval is the next separate step.";
+  } else if (
+    stage === "approve" &&
+    latestSwap?.approvalStatus === "confirmed"
+  ) {
+    message = "Exact allowance verified on-chain. The swap has not been executed.";
+  } else {
+    message = stage === "reset"
+      ? "Allowance reset submitted. Wait for confirmation before approving the exact amount."
+      : "Exact-amount approval submitted. Wait for confirmation before executing the swap.";
+  }
+
+  return {
+    approvalRequired: true,
+    swapId: swapId.toString(),
+    approvalStage: stage,
+    approvalAmountRaw: amount.toString(),
+    routerAddress: ROUTER_ADDRESS,
+    transactionHash,
+    status: latestSwap?.status || "approval_pending",
+    approvalStatus: latestSwap?.approvalStatus,
+    approvalResetStatus: latestSwap?.approvalResetStatus,
+    reconciliationRequired:
+      stage === "reset"
+        ? latestSwap?.approvalResetStatus === "pending"
+        : latestSwap?.approvalStatus === "pending",
+    message
+  };
+}
+
 async function executeSwapApproval({
   userId,
   swapId,
@@ -337,9 +433,11 @@ async function executeSwapApproval({
   if (!mongoose.Types.ObjectId.isValid(userId)) {
     throw new ApiError(400, "INVALID_USER_ID", "A valid user ID is required");
   }
+
   if (!mongoose.Types.ObjectId.isValid(swapId)) {
     throw new ApiError(400, "INVALID_SWAP_ID", "A valid swap ID is required");
   }
+
   if (!["reset", "approve"].includes(stage)) {
     throw new ApiError(
       400,
@@ -347,6 +445,7 @@ async function executeSwapApproval({
       "Approval stage must be reset or approve"
     );
   }
+
   if (confirmed !== true) {
     throw new ApiError(
       400,
@@ -359,7 +458,11 @@ async function executeSwapApproval({
     userId,
     swapId
   });
-  const { swap, wallet } = await getOwnedSwapAndWallet({ userId, swapId });
+
+  const { swap, wallet } = await getOwnedSwapAndWallet({
+    userId,
+    swapId
+  });
 
   if (
     swap.approvalStatus === "pending" ||
@@ -394,6 +497,7 @@ async function executeSwapApproval({
         "Allowance reset is disabled for this deployment"
       );
     }
+
     if (currentAllowance === 0n) {
       throw new ApiError(
         409,
@@ -401,11 +505,12 @@ async function executeSwapApproval({
         "The current allowance is zero; submit the exact-amount approval instead"
       );
     }
+
     if (swap.approvalResetStatus === "confirmed") {
       throw new ApiError(
         409,
         "ALLOWANCE_RESET_ALREADY_CONFIRMED",
-        "The allowance changed after its reset was confirmed. Prepare a new swap quote before retrying approval."
+        "The allowance changed after its reset was confirmed. Prepare a new swap quote."
       );
     }
   } else {
@@ -413,21 +518,23 @@ async function executeSwapApproval({
       throw new ApiError(
         409,
         "ALLOWANCE_RESET_REQUIRED",
-        "The nonzero allowance must be reset to zero before approving the exact amount"
+        "The nonzero allowance must be reset to zero before exact-amount approval"
       );
     }
+
     if (
       ["pending", "submitting"].includes(swap.approvalResetStatus)
     ) {
       throw new ApiError(
         409,
         "ALLOWANCE_RESET_PENDING",
-        "Wait for the allowance reset transaction to be confirmed before approving the exact amount"
+        "Wait for the allowance reset transaction to be confirmed first"
       );
     }
   }
 
   let network;
+
   try {
     network = await celoProvider.getNetwork();
   } catch (error) {
@@ -437,6 +544,7 @@ async function executeSwapApproval({
       `Unable to connect to Celo Mainnet: ${getErrorMessage(error)}`
     );
   }
+
   if (Number(network.chainId) !== CELO_CHAIN_ID) {
     throw new ApiError(
       503,
@@ -447,8 +555,10 @@ async function executeSwapApproval({
 
   const amount = stage === "reset" ? 0n : requiredAllowance;
   const tokenAddress = ASSET_ADDRESSES[swap.tokenIn];
+
   if (
     !tokenAddress ||
+    typeof swap.tokenInAddress !== "string" ||
     swap.tokenInAddress.toLowerCase() !== tokenAddress.toLowerCase()
   ) {
     throw new ApiError(
@@ -468,7 +578,9 @@ async function executeSwapApproval({
     userId,
     swapId
   });
+
   const latestAllowance = BigInt(refreshedAllowance.currentAllowanceRaw);
+
   if (latestAllowance >= requiredAllowance) {
     return markAllowanceSufficient({
       swap,
@@ -477,18 +589,20 @@ async function executeSwapApproval({
       requiredAllowance
     });
   }
+
   if (stage === "reset" && latestAllowance === 0n) {
     throw new ApiError(
       409,
       "ALLOWANCE_RESET_NOT_REQUIRED",
-      "The current allowance is now zero; submit the exact-amount approval instead"
+      "The current allowance is now zero; submit exact-amount approval instead"
     );
   }
+
   if (stage === "approve" && latestAllowance > 0n) {
     throw new ApiError(
       409,
       "ALLOWANCE_RESET_REQUIRED",
-      "The nonzero allowance must be reset to zero before approving the exact amount"
+      "The nonzero allowance must be reset to zero before exact-amount approval"
     );
   }
 
@@ -530,9 +644,14 @@ async function executeSwapApproval({
   }
 
   let hashPersisted = false;
-  let persistedTransactionHash = null;
+  let transactionHash = null;
+
   try {
-    const signer = await walletService.getWalletSigner(userId, celoProvider);
+    const signer = await walletService.getWalletSigner(
+      userId,
+      celoProvider
+    );
+
     if (signer.address.toLowerCase() !== wallet.address.toLowerCase()) {
       throw new ApiError(
         500,
@@ -557,11 +676,12 @@ async function executeSwapApproval({
       gasPrice: prepared.gasPrice,
       chainId: CELO_CHAIN_ID
     });
+
     const signedTransaction = await signer.signTransaction(
       populatedTransaction
     );
-    const transactionHash = keccak256(signedTransaction).toLowerCase();
-    persistedTransactionHash = transactionHash;
+
+    transactionHash = keccak256(signedTransaction).toLowerCase();
 
     if (isExpired(claim)) {
       throw new ApiError(
@@ -582,6 +702,7 @@ async function executeSwapApproval({
           approvalStatus: "pending",
           approvalSubmittedAt: new Date()
         };
+
     const hashFilter = {
       _id: claim._id,
       user: userId,
@@ -590,147 +711,80 @@ async function executeSwapApproval({
         ? { approvalResetStatus: "submitting" }
         : { approvalStatus: "submitting" })
     };
+
     const hashResult = await Swap.updateOne(
       hashFilter,
       { $set: hashUpdate }
     );
+
     if (hashResult.modifiedCount !== 1) {
-      persistedTransactionHash = null;
+      transactionHash = null;
+
       throw new ApiError(
         409,
         "SWAP_APPROVAL_STATE_CHANGED",
         "Unable to persist the approval transaction hash before broadcast"
       );
     }
+
     hashPersisted = true;
 
+    // Broadcast only after the transaction hash is safely saved.
     try {
       const response = await celoProvider.broadcastTransaction(
         signedTransaction
       );
+
       if (response.hash.toLowerCase() !== transactionHash) {
         console.error(
-          "Approval broadcast hash differs from the persisted signed transaction hash",
-          { swapId: claim._id.toString(), transactionHash }
-        );
-      }
-    } catch (error) {
-      let reconciled = false;
-      try {
-        await celoProvider.getTransactionReceipt(transactionHash);
-        await celoProvider.getTransaction(transactionHash);
-        await swapApprovalService.reconcileSwapApprovalTransaction(
-          claim._id
-        );
-        reconciled = true;
-      } catch (reconciliationError) {
-        console.error(
-          "Unable to reconcile an uncertain approval broadcast",
+          "Approval broadcast hash differs from the persisted hash",
           {
             swapId: claim._id.toString(),
-            transactionHash,
-            error: getErrorMessage(reconciliationError)
+            expectedHash: transactionHash,
+            returnedHash: response.hash
           }
         );
       }
-
-      if (!reconciled) {
-        console.error("Approval broadcast outcome is uncertain", {
-          swapId: claim._id.toString(),
-          transactionHash,
-          error: getErrorMessage(error)
-        });
-      }
+    } catch (broadcastError) {
+      // A broadcast error does not prove that the transaction failed.
+      // Never automatically sign or broadcast another approval here.
+      console.error("Approval broadcast outcome is uncertain", {
+        swapId: claim._id.toString(),
+        transactionHash,
+        error: getErrorMessage(broadcastError)
+      });
     }
 
-    try {
-      await celoProvider.waitForTransaction(transactionHash, 1, 30000);
-      const reconciliation =
-        await swapApprovalService.reconcileSwapApprovalTransaction(
-          claim._id
-        );
-      if (reconciliation.status === "pending") {
-        console.error("Approval receipt is awaiting reconciliation", {
-          swapId: claim._id.toString(),
-          transactionHash
-        });
-      }
-    } catch (error) {
-      try {
-        const reconciliation =
-          await swapApprovalService.reconcileSwapApprovalTransaction(
-            claim._id
-          );
-        if (reconciliation.status === "pending") {
-          console.error("Approval receipt is awaiting reconciliation", {
-            swapId: claim._id.toString(),
-            transactionHash,
-            error: getErrorMessage(error)
-          });
-        }
-      } catch (reconciliationError) {
-        console.error("Approval receipt is awaiting reconciliation", {
-          swapId: claim._id.toString(),
-          transactionHash,
-          error: getErrorMessage(reconciliationError),
-          waitError: getErrorMessage(error)
-        });
-      }
-    }
-
-    const latestSwap = await Swap.findOne({
-      _id: claim._id,
-      user: userId
-    }).select(
-      "status approvalStatus approvalResetStatus approvalTransactionHash approvalResetTransactionHash"
-    );
-    let message;
-    if (latestSwap?.status === "failed") {
-      message = "Approval failed. The swap was not executed.";
-    } else if (latestSwap?.status === "expired") {
-      message = "The quote expired during approval. Prepare a new swap quote; the swap was not executed.";
-    } else if (
-      stage === "reset" &&
-      latestSwap?.approvalResetStatus === "confirmed"
-    ) {
-      message = "Allowance reset confirmed. Explicitly approve the exact swap amount as a separate transaction.";
-    } else if (
-      stage === "approve" &&
-      latestSwap?.approvalStatus === "confirmed"
-    ) {
-      message = "Exact allowance verified on-chain. The swap remains unexecuted.";
-    } else {
-      message = stage === "reset"
-        ? "Allowance reset submitted. Wait for its confirmed receipt before approving the exact swap amount."
-        : "Exact-amount approval submitted. Wait for its confirmed receipt before executing the swap.";
-    }
-
-    return {
-      approvalRequired: true,
-      swapId: claim._id.toString(),
-      approvalStage: stage,
-      approvalAmountRaw: amount.toString(),
-      routerAddress: ROUTER_ADDRESS,
+    // Return immediately. The status endpoint will reconcile the receipt.
+    return await returnPendingApproval({
+      swapId: claim._id,
+      userId,
+      stage,
       transactionHash,
-      status: latestSwap?.status || "approval_pending",
-      approvalStatus: latestSwap?.approvalStatus,
-      approvalResetStatus: latestSwap?.approvalResetStatus,
-      reconciliationRequired: stage === "reset"
-        ? latestSwap?.approvalResetStatus === "pending"
-        : latestSwap?.approvalStatus === "pending",
-      message
-    };
+      amount
+    });
+
   } catch (error) {
     if (!hashPersisted) {
-      await releaseUnsubmittedClaim({ swap: claim, stage, error });
+      await releaseUnsubmittedClaim({
+        swap: claim,
+        stage,
+        error
+      });
+
       throw error;
     }
 
+    // The hash was saved. Preserve pending state even if a later operation
+    // fails, because the transaction may already have reached the network.
     try {
-      await swapApprovalService.reconcileSwapApprovalTransaction(claim._id);
+      await swapApprovalService.reconcileSwapApprovalTransaction(
+        claim._id
+      );
     } catch (reconciliationError) {
       console.error("Approval transaction requires reconciliation", {
         swapId: claim._id.toString(),
+        transactionHash,
         error: getErrorMessage(reconciliationError)
       });
     }
@@ -739,11 +793,11 @@ async function executeSwapApproval({
       approvalRequired: true,
       swapId: claim._id.toString(),
       approvalStage: stage,
-      transactionHash:
-        persistedTransactionHash,
+      transactionHash,
       status: "approval_pending",
       reconciliationRequired: true,
-      message: "The transaction hash is saved. Its on-chain outcome is being reconciled; do not retry this approval."
+      message:
+        "The transaction hash is saved. Its on-chain outcome is being reconciled. Do not retry this approval."
     };
   }
 }

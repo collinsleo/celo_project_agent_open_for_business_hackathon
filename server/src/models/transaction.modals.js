@@ -51,7 +51,7 @@ const transactionSchema = new mongoose.Schema(
 
     asset: {
       type: String,
-      enum: ["CELO", "USDT"],
+      enum: ["CELO", "USDT", "cNGN"],
       required: true
     },
 
@@ -119,7 +119,7 @@ const transactionSchema = new mongoose.Schema(
 
     status: {
       type: String,
-      enum: ["pending", "confirmed", "reorged"],
+      enum: ["pending", "confirmed", "failed", "reorged"],
       default: "pending"
     },
 

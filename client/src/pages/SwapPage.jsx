@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import AgentPasswordPrompt from '../components/AgentPasswordPrompt.jsx'
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -348,7 +350,7 @@ export default function SwapPage() {
     }
   }
 
-  async function executeApproval() {
+  async function executeApproval(authorizationToken) {
     if (!quote || !approval || approvalLoading) return
     const swapId = quote.swap.id || quote.swap._id
 
@@ -356,7 +358,7 @@ export default function SwapPage() {
     setError('')
 
     try {
-      const response = await swapApi.executeApproval(swapId, approval.approvalStage)
+      const response = await swapApi.executeApproval(swapId, approval.approvalStage, authorizationToken)
       const result = response?.data
       if (!result?.transactionHash) {
         throw new Error('The server did not return a real approval transaction hash.')
@@ -374,7 +376,7 @@ export default function SwapPage() {
     }
   }
 
-  async function executeSwap() {
+  async function executeSwap(authorizationToken) {
     if (!quote || executionLoading) return
     const swapId = quote.swap.id || quote.swap._id
     if (!allowance?.allowanceSufficient || quoteExpired) return
@@ -383,7 +385,7 @@ export default function SwapPage() {
     setError('')
 
     try {
-      const response = await swapApi.execute(swapId)
+      const response = await swapApi.execute(swapId, authorizationToken)
       const result = response?.data
       if (!result?.transactionHash) {
         throw new Error('The server did not return a real swap transaction hash.')
@@ -419,6 +421,9 @@ export default function SwapPage() {
       subtitle="Prepare a Celo Mainnet token swap for review."
     >
       <div className="swap-layout">
+        <Link className="textile-mode-link" to="/textile-fx">
+          Textile FX: cNGN ↔ USDT
+        </Link>
         <section className="dashboard-card swap-card">
           <div className="swap-section-heading">
             <div>
@@ -751,28 +756,40 @@ export default function SwapPage() {
             )}
 
             {approval && (
-              <div className="swap-approval-preview">
-                <ShieldCheck size={18} />
-                <div>
-                  <strong>
-                    {approval.approvalStage === 'reset'
-                      ? 'Zero-reset approval prepared'
-                      : 'Exact approval prepared'}
-                  </strong>
-                  <span>
-                    Approval amount: {formatRawAmount(
-                      approval.approvalAmountRaw,
-                      inputAsset.decimals,
-                      inputAsset.decimals,
-                    )} {tokenIn}
-                  </span>
-                  {approval.approvalRequired && (
+              <>
+                <div className="swap-approval-preview">
+                  <ShieldCheck size={18} />
+                  <div>
+                    <strong>
+                      {approval.approvalStage === 'reset'
+                        ? 'Zero-reset approval prepared'
+                        : 'Exact approval prepared'}
+                    </strong>
                     <span>
-                      Estimated fee: {approval.estimatedFeeCELO} CELO
+                      Approval amount: {formatRawAmount(
+                        approval.approvalAmountRaw,
+                        inputAsset.decimals,
+                        inputAsset.decimals,
+                      )} {tokenIn}
                     </span>
-                  )}
+                    {approval.approvalRequired && (
+                      <span>
+                        Estimated fee: {approval.estimatedFeeCELO} CELO
+                      </span>
+                    )}
+                  </div>
                 </div>
-              </div>
+                {approval.approvalRequired && !approval.transactionHash && (
+                  <AgentPasswordPrompt
+                    kind="swap-approval"
+                    resourceId={quote.swap.id || quote.swap._id}
+                    stage={approval.approvalStage}
+                    actionLabel={approval.approvalStage === 'reset' ? 'Verify password and reset' : 'Verify password and approve'}
+                    disabled={approvalLoading || quoteExpired}
+                    onAuthorized={executeApproval}
+                  />
+                )}
+              </>
             )}
 
             {error && (
@@ -813,42 +830,25 @@ export default function SwapPage() {
                   )}
                 </button>
               )}
-              {approval?.approvalRequired && (
-                <button
-                  type="button"
-                  className="confirm"
-                  disabled={
-                    approvalLoading ||
-                    quoteExpired ||
-                    Boolean(approval.transactionHash)
-                  }
-                  onClick={executeApproval}
-                >
-                  {approvalLoading ? (
-                    <><LoaderCircle size={17} /> Confirming…</>
-                  ) : approval.approvalStage === 'reset'
-                    ? 'Confirm zero reset'
-                    : 'Confirm exact approval'}
-                </button>
-              )}
               {allowance?.allowanceSufficient &&
                 !allowance?.transactionHash &&
                 !['executing', 'pending', 'approval_pending'].includes(allowance?.swapStatus) &&
                 !quoteExpired && (
-                  <button
-                    type="button"
-                    className="confirm"
-                    disabled={executionLoading}
-                    onClick={executeSwap}
-                  >
-                    {executionLoading ? (
-                      <><LoaderCircle size={17} /> Confirming swap…</>
-                    ) : (
-                      'Confirm swap'
-                    )}
-                  </button>
+                  <span className="swap-review-ready">Swap ready for password verification below.</span>
                 )}
             </div>
+            {allowance?.allowanceSufficient &&
+              !allowance?.transactionHash &&
+              !['executing', 'pending', 'approval_pending'].includes(allowance?.swapStatus) &&
+              !quoteExpired && (
+                <AgentPasswordPrompt
+                  kind="swap-execute"
+                  resourceId={quote.swap.id || quote.swap._id}
+                  actionLabel="Verify password and swap"
+                  disabled={executionLoading}
+                  onAuthorized={executeSwap}
+                />
+              )}
           </section>
         </div>
       )}

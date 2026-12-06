@@ -4,7 +4,6 @@ const { getMarketPrices } = require("./price.service");
 const Wallet = require("../models/wallet.models");
 
 async function getPortfolioSummary(userId) {
-  // 1. Get the user's wallet
   const wallet = await Wallet.findOne({
     user: userId,
     network: "celo",
@@ -15,26 +14,35 @@ async function getPortfolioSummary(userId) {
     throw new Error("No active Celo wallet found");
   }
 
-  // 2. Fetch balances and market prices together
+  // Fetch blockchain balances and market prices together
   const [walletData, prices] = await Promise.all([
     getWalletBalances(wallet.address),
     getMarketPrices()
   ]);
 
-  // 3. Convert blockchain balances to numbers
   const usdtBalance = Number(walletData.assets.usdt.balance);
   const celoBalance = Number(walletData.assets.celo.balance);
+  const cngnBalance = Number(walletData.assets.cngn.balance);
 
-  // 4. Calculate individual USD values
+  const usdNgn = Number(prices.usdNgn);
+
+  if (
+    !Number.isFinite(usdNgn) ||
+    usdNgn <= 0
+  ) {
+    throw new Error("Invalid USD/NGN exchange rate");
+  }
+
+  // Calculate individual USD values
   const usdtUsdValue = usdtBalance;
   const celoUsdValue = celoBalance * prices.celoUsd;
+  const cngnUsdValue = cngnBalance / usdNgn;
 
-  // 5. NGN wallet is not implemented yet
-  const ngnBalance = null;
-  const ngnUsdValue = null;
-
-  // 6. Calculate total estimated portfolio value
-  const totalValue = usdtUsdValue + celoUsdValue;
+  // Calculate combined portfolio value
+  const totalValue =
+    usdtUsdValue +
+    celoUsdValue +
+    cngnUsdValue;
 
   return {
     portfolio: {
@@ -62,13 +70,21 @@ async function getPortfolioSummary(userId) {
         available: true
       },
 
+      cngn: {
+        symbol: "cNGN",
+        balance: walletData.assets.cngn.balance,
+        usdPrice: Number((1 / usdNgn).toFixed(8)),
+        usdValue: Number(cngnUsdValue.toFixed(2)),
+        available: true
+      },
+
+      // Retained temporarily for compatibility with older frontend code.
+      // Do not include this in the portfolio total.
       ngn: {
         symbol: "NGN",
-        balance: ngnBalance,
-        usdPrice: prices.usdNgn > 0
-          ? Number((1 / prices.usdNgn).toFixed(8))
-          : null,
-        usdValue: ngnUsdValue,
+        balance: null,
+        usdPrice: Number((1 / usdNgn).toFixed(8)),
+        usdValue: null,
         available: false
       }
     }

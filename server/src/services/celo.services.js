@@ -12,12 +12,14 @@ const {
   CELO_CHAIN_ID
 } = require("../config/celo.config");
 
-// Official USDT contract on Celo Mainnet
+// Celo Mainnet token addresses
 const USDT_CONTRACT_ADDRESS =
   "0x48065fbbe25f71c9282ddf5e1cd6d6a887483d5e";
 
-// Functions we need from the USDT smart contract
-const USDT_ABI = [
+const CNGN_CONTRACT_ADDRESS =
+  "0xf6829d7393dae24509eb1e52ee8e572e2e271a4f";
+
+const TOKEN_ABI = [
   "function balanceOf(address account) view returns (uint256)",
   "function decimals() view returns (uint8)",
   "function symbol() view returns (string)"
@@ -25,7 +27,13 @@ const USDT_ABI = [
 
 const usdtContract = new Contract(
   USDT_CONTRACT_ADDRESS,
-  USDT_ABI,
+  TOKEN_ABI,
+  celoProvider
+);
+
+const cngnContract = new Contract(
+  CNGN_CONTRACT_ADDRESS,
+  TOKEN_ABI,
   celoProvider
 );
 
@@ -51,7 +59,7 @@ async function getCeloBalance(address) {
   };
 }
 
-// Retrieve USDT token balance
+// Retrieve USDT balance
 async function getUsdtBalance(address) {
   const walletAddress = validateWalletAddress(address);
 
@@ -69,7 +77,25 @@ async function getUsdtBalance(address) {
   };
 }
 
-// Retrieve both balances
+// Retrieve cNGN balance
+async function getCngnBalance(address) {
+  const walletAddress = validateWalletAddress(address);
+
+  const [balance, decimals, symbol] = await Promise.all([
+    cngnContract.balanceOf(walletAddress),
+    cngnContract.decimals(),
+    cngnContract.symbol()
+  ]);
+
+  return {
+    symbol,
+    balance: formatUnits(balance, decimals),
+    decimals: Number(decimals),
+    rawBalance: balance.toString()
+  };
+}
+
+// Retrieve all supported wallet balances
 async function getWalletBalances(address) {
   const walletAddress = validateWalletAddress(address);
 
@@ -79,9 +105,10 @@ async function getWalletBalances(address) {
     throw new Error("Connected to the wrong blockchain network");
   }
 
-  const [celo, usdt] = await Promise.all([
+  const [celo, usdt, cngn] = await Promise.all([
     getCeloBalance(walletAddress),
-    getUsdtBalance(walletAddress)
+    getUsdtBalance(walletAddress),
+    getCngnBalance(walletAddress)
   ]);
 
   return {
@@ -90,7 +117,8 @@ async function getWalletBalances(address) {
     chainId: CELO_CHAIN_ID,
     assets: {
       celo,
-      usdt
+      usdt,
+      cngn
     }
   };
 }
@@ -98,5 +126,6 @@ async function getWalletBalances(address) {
 module.exports = {
   getCeloBalance,
   getUsdtBalance,
+  getCngnBalance,
   getWalletBalances
 };

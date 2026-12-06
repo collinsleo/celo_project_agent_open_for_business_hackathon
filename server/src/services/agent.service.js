@@ -24,7 +24,7 @@ const TOOL_DECLARATIONS = [
   {
     type: "function",
     name: "get_balances",
-    description: "Get the authenticated user's current Celo and USDT wallet balances.",
+    description: "Get the authenticated user's current CELO, USDT, and cNGN wallet balances.",
     parameters: EMPTY_ARGUMENTS
   },
   {
@@ -133,18 +133,40 @@ function createToolExecutor({
 
     const userId = safeUserId(user);
     try {
-      if (name === "get_balances") {
-        const wallet = await findActiveWallet(userId);
-        if (!wallet) return { error: { code: "WALLET_NOT_FOUND", message: "No active Celo wallet was found." } };
-        const data = await getWalletBalances(wallet.address);
+          
+    if (name === "get_balances") {
+      const wallet = await findActiveWallet(userId);
+
+      if (!wallet) {
         return {
-          network: data.network,
-          assets: {
-            celo: { symbol: data.assets?.celo?.symbol || "CELO", balance: data.assets?.celo?.balance },
-            usdt: { symbol: data.assets?.usdt?.symbol || "USDT", balance: data.assets?.usdt?.balance }
+          error: {
+            code: "WALLET_NOT_FOUND",
+            message: "No active Celo wallet was found."
           }
         };
       }
+
+      const data = await getWalletBalances(wallet.address);
+
+      return {
+        network: data.network,
+        assets: {
+          celo: {
+            symbol: data.assets?.celo?.symbol || "CELO",
+            balance: data.assets?.celo?.balance ?? "0"
+          },
+          usdt: {
+            symbol: data.assets?.usdt?.symbol || "USDT",
+            balance: data.assets?.usdt?.balance ?? "0"
+          },
+          cngn: {
+            symbol: data.assets?.cngn?.symbol || "cNGN",
+            balance: data.assets?.cngn?.balance ?? "0"
+          }
+        }
+      };
+    }
+
 
       if (name === "get_wallet_address") {
         const wallet = await findActiveWallet(userId);
@@ -192,7 +214,7 @@ function createToolExecutor({
         };
       }
 
-      const profile = getAccountProfile(user);
+      const profile = await getAccountProfile(user);      
       return {
         fullName: profile.fullName,
         username: profile.username,
@@ -271,21 +293,38 @@ async function runAssistantTurn({ user, history, message, client, executeTool })
       throw new ApiError(502, "AGENT_TOOL_LIMIT", "The assistant could not complete this request safely.");
     }
 
-    const results = [];
-    for (const call of calls) {
-      let result;
-      if (!TOOL_NAMES.has(call.name)) {
-        result = { error: { code: "TOOL_NOT_ALLOWED", message: "This tool is not available." } };
-      } else {
-        result = await executeTool(call.name, call.arguments || {}, user);
-      }
-      results.push({
-        type: "function_result",
-        name: call.name,
-        call_id: call.id,
-        result: [{ type: "text", text: serializeToolResult(result) }]
-      });
-    }
+    const results = await Promise.all(
+      calls.map(async (call) => {
+        let result;
+
+        if (!TOOL_NAMES.has(call.name)) {
+          result = {
+            error: {
+              code: "TOOL_NOT_ALLOWED",
+              message: "This tool is not available."
+            }
+          };
+        } else {
+          result = await executeTool(
+            call.name,
+            call.arguments || {},
+            user
+          );
+        }
+
+        return {
+          type: "function_result",
+          name: call.name,
+          call_id: call.id,
+          result: [
+            {
+              type: "text",
+              text: serializeToolResult(result)
+            }
+          ]
+        };
+      })
+    );
     callsExecuted += calls.length;
     input = [...input, ...steps, ...results];
   } while (callsExecuted <= MAX_TOOL_CALLS);
@@ -333,64 +372,127 @@ function createAgentService({
     return publicConversation(conversation);
   }
 
-  async function sendMessage(user, { message, conversationId }) {
-    const userId = safeUserId(user);
-    if (typeof message !== "string" || !message.trim() || message.length > MAX_MESSAGE_LENGTH) {
-      throw new ApiError(400, "INVALID_MESSAGE", `Message must contain 1 to ${MAX_MESSAGE_LENGTH} characters.`);
-    }
-    if (conversationId !== undefined && !mongoose.Types.ObjectId.isValid(conversationId)) {
-      throw new ApiError(400, "INVALID_CONVERSATION_ID", "A valid conversation ID is required.");
-    }
+  
+async function sendMessage(user, { message, conversationId }) {
+  const userId = safeUserId(user);
 
-    let conversation;
-    if (conversationId) {
-      conversation = await Conversation.findOne({ _id: conversationId, user: userId });
-      if (!conversation) {
-        throw new ApiError(404, "CONVERSATION_NOT_FOUND", "Conversation not found.");
-      }
-    } else {
-      conversation = new Conversation({ user: userId, messages: [] });
-    }
-
-    const userMessage = message.trim();
-    const history = (conversation.messages || []).map((item) => ({
-      role: item.role,
-      text: item.text
-    }));
-    conversation.messages.push({ role: "user", text: userMessage });
-    conversation.messages = conversation.messages.slice(-MAX_STORED_MESSAGES);
-    await conversation.save();
-
-    let reply;
-    try {
-      reply = await runAssistantTurn({
-        user,
-        history,
-        message: userMessage,
-        client: createClient(),
-        executeTool
-      });
-    } catch (error) {
-      if (error instanceof ApiError) throw error;
-      if (error.status === 429 || error.statusCode === 429) {
-        throw new ApiError(
-          429,
-          "AGENT_QUOTA_EXCEEDED",
-          "The AI assistant has reached its Gemini API quota. Enable billing or use a key with available quota, then try again."
-        );
-      }
-      throw new ApiError(503, "AGENT_UNAVAILABLE", "The assistant is temporarily unavailable. Please try again.");
-    }
-
-    conversation.messages.push({ role: "assistant", text: reply });
-    conversation.messages = conversation.messages.slice(-MAX_STORED_MESSAGES);
-    await conversation.save();
-
-    return {
-      ...publicConversation(conversation),
-      reply
-    };
+  if (
+    typeof message !== "string" ||
+    !message.trim() ||
+    message.length > MAX_MESSAGE_LENGTH
+  ) {
+    throw new ApiError(
+      400,
+      "INVALID_MESSAGE",
+      `Message must contain 1 to ${MAX_MESSAGE_LENGTH} characters.`
+    );
   }
+
+  if (
+    conversationId !== undefined &&
+    !mongoose.Types.ObjectId.isValid(conversationId)
+  ) {
+    throw new ApiError(
+      400,
+      "INVALID_CONVERSATION_ID",
+      "A valid conversation ID is required."
+    );
+  }
+
+  let conversation;
+
+  if (conversationId) {
+    conversation = await Conversation.findOne({
+      _id: conversationId,
+      user: userId
+    });
+
+    if (!conversation) {
+      throw new ApiError(
+        404,
+        "CONVERSATION_NOT_FOUND",
+        "Conversation not found."
+      );
+    }
+  } else {
+    conversation = await Conversation.create({
+      user: userId,
+      messages: []
+    });
+  }
+
+  const userMessage = message.trim();
+
+  const history = (conversation.messages || []).map((item) => ({
+    role: item.role,
+    text: item.text
+  }));
+
+  // Atomically save the user's message.
+  await Conversation.updateOne(
+    { _id: conversation._id, user: userId },
+    {
+      $push: {
+        messages: {
+          $each: [{ role: "user", text: userMessage }],
+          $slice: -MAX_STORED_MESSAGES
+        }
+      }
+    }
+  );
+
+  let reply;
+
+  try {
+    reply = await runAssistantTurn({
+      user,
+      history,
+      message: userMessage,
+      client: createClient(),
+      executeTool
+    });
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+
+    if (error.status === 429 || error.statusCode === 429) {
+      throw new ApiError(
+        429,
+        "AGENT_QUOTA_EXCEEDED",
+        "The AI assistant has reached its Gemini API quota. Enable billing or use a key with available quota, then try again."
+      );
+    }
+
+    throw new ApiError(
+      503,
+      "AGENT_UNAVAILABLE",
+      "The assistant is temporarily unavailable. Please try again."
+    );
+  }
+
+  // Atomically save the assistant's reply.
+  await Conversation.updateOne(
+    { _id: conversation._id, user: userId },
+    {
+      $push: {
+        messages: {
+          $each: [{ role: "assistant", text: reply }],
+          $slice: -MAX_STORED_MESSAGES
+        }
+      }
+    }
+  );
+
+  const updatedConversation = await Conversation.findOne({
+    _id: conversation._id,
+    user: userId
+  }).lean();
+
+  return {
+    ...publicConversation(updatedConversation),
+    reply
+  };
+}
+
 
   return { getLatest, getById, sendMessage };
 }

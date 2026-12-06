@@ -68,15 +68,15 @@ async function getWalletMap() {
     status: "active"
   }).select("_id user address network chainId status");
 
-  console.log("[MONITOR WALLET MAP]", {
-    totalWallets: wallets.length,
-    wallets: wallets.map(wallet => ({
-      address: wallet.address,
-      network: wallet.network,
-      chainId: wallet.chainId,
-      status: wallet.status
-    }))
-  });
+  // console.log("[MONITOR WALLET MAP]", {
+  //   totalWallets: wallets.length,
+  //   wallets: wallets.map(wallet => ({
+  //     address: wallet.address,
+  //     network: wallet.network,
+  //     chainId: wallet.chainId,
+  //     status: wallet.status
+  //   }))
+  // });
 
   const map = new Map();
 
@@ -92,18 +92,18 @@ async function saveWalletActivity({ wallet, transactionHash, logIndex, asset,
   const eventId = ["celo", CELO_CHAIN_ID, transactionHash.toLowerCase(),
     logIndex == null ? "native" : logIndex, wallet._id.toString()].join(":");
   try {
-    console.log("[WALLET ACTIVITY SAVE]", {
-  user: wallet.user,
-  wallet: wallet._id,
-  transactionHash,
-  asset,
-  direction,
-  amount,
-  rawAmount,
-  decimals,
-  blockNumber: block.number,
-  blockHash: block.hash
-});
+    // console.log("[WALLET ACTIVITY SAVE]", {
+    //   user: wallet.user,
+    //   wallet: wallet._id,
+    //   transactionHash,
+    //   asset,
+    //   direction,
+    //   amount,
+    //   rawAmount,
+    //   decimals,
+    //   blockNumber: block.number,
+    //   blockHash: block.hash
+    // });
     await Transaction.create({
       user: wallet.user,
       wallet: wallet._id,
@@ -367,13 +367,13 @@ async function reconcilePendingTransfers() {
         transfer.transactionHash
       );
 
-      console.log("[TRANSFER RECONCILE]", {
-        transferId: transfer._id.toString(),
-        hash: transfer.transactionHash,
-        receiptFound: Boolean(receipt),
-        receiptStatus: receipt?.status,
-        receiptBlockNumber: receipt?.blockNumber
-      });
+      // console.log("[TRANSFER RECONCILE]", {
+      //   transferId: transfer._id.toString(),
+      //   hash: transfer.transactionHash,
+      //   receiptFound: Boolean(receipt),
+      //   receiptStatus: receipt?.status,
+      //   receiptBlockNumber: receipt?.blockNumber
+      // });
 
       if (!receipt) continue;
 
@@ -676,14 +676,14 @@ async function monitorTransactions() {
         //   blocksRemaining: currentBlock - endBlock
         // });
 
-       console.log("[MONITOR] About to load wallet map");
+      //  console.log("[MONITOR] About to load wallet map");
 
         const walletMap = await getWalletMap();
 
-        console.log("[MONITOR] Wallet map loaded", {
-          totalWallets: walletMap.size,
-          addresses: [...walletMap.keys()]
-        });
+        // console.log("[MONITOR] Wallet map loaded", {
+        //   totalWallets: walletMap.size,
+        //   addresses: [...walletMap.keys()]
+        // });
 
         for (
           let blockNumber = startBlock;

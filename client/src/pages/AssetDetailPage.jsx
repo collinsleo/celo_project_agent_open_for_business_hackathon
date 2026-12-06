@@ -5,6 +5,7 @@ import DashboardShell from '../components/DashboardShell.jsx'
 import RecentTransactions from '../components/RecentTransactions.jsx'
 import { getApiErrorMessage, portfolioApi } from '../services/api.js'
 
+
 const ASSETS = {
   usdt: {
     key: 'usdt',
@@ -21,6 +22,14 @@ const ASSETS = {
     icon: 'C',
     iconClass: 'celo',
   },
+  cngn: {
+    key: 'cngn',
+    symbol: 'cNGN',
+    name: 'Celo Nigerian Naira',
+    icon: '₦',
+    iconClass: 'ngn',
+    contractAddress: '0xf6829d7393dae24509eb1e52ee8e572e2e271a4f',
+  },
   ngn: {
     key: 'ngn',
     symbol: 'NGN',
@@ -29,6 +38,7 @@ const ASSETS = {
     iconClass: 'ngn',
   },
 }
+
 
 const usdFormatter = new Intl.NumberFormat(undefined, {
   style: 'currency',
@@ -140,28 +150,55 @@ export default function AssetDetailPage() {
             )}
           </div>
 
-          {assetKey !== 'ngn' ? (
+                      
             <div className="asset-detail-actions">
-              <Link className="quick-action primary" to="/send">
-                <ArrowUpFromLine size={17} />
-                <span>Send</span>
-              </Link>
-              <Link className="quick-action" to={`/receive?asset=${assetInfo.symbol}`}>
-                <ArrowDownToLine size={17} />
-                <span>Receive</span>
-              </Link>
-              <Link className="quick-action" to="/swap">
-                <ArrowLeftRight size={17} />
-                <span>Swap</span>
-              </Link>
+              {assetKey === 'cngn' ? (
+                <>
+                  <button className="quick-action" type="button" disabled>
+                    Send · Coming soon
+                  </button>
+
+                  <button className="quick-action" type="button" disabled>
+                    Receive · Coming soon
+                  </button>
+
+                  <Link className="quick-action primary" to="/textile-fx">
+                    <ArrowLeftRight size={17} />
+                    <span>Swap</span>
+                  </Link>
+                </>
+              ) : assetKey === 'ngn' ? (
+                <>
+                  <button className="quick-action" type="button" disabled>
+                    Send · Coming soon
+                  </button>
+                  <button className="quick-action" type="button" disabled>
+                    Receive · Coming soon
+                  </button>
+                  <button className="quick-action" type="button" disabled>
+                    Swap · Coming soon
+                  </button>
+                </>
+              ) : (
+                <>
+                  <Link className="quick-action primary" to="/send">
+                    <ArrowUpFromLine size={17} />
+                    <span>Send</span>
+                  </Link>
+
+                  <Link className="quick-action" to={`/receive?asset=${assetInfo.symbol}`}>
+                    <ArrowDownToLine size={17} />
+                    <span>Receive</span>
+                  </Link>
+
+                  <Link className="quick-action" to="/swap">
+                    <ArrowLeftRight size={17} />
+                    <span>Swap</span>
+                  </Link>
+                </>
+              )}
             </div>
-          ) : (
-            <div className="asset-detail-actions">
-              <button className="quick-action" type="button" disabled>Send · Coming soon</button>
-              <button className="quick-action" type="button" disabled>Receive · Coming soon</button>
-              <button className="quick-action" type="button" disabled>Swap · Coming soon</button>
-            </div>
-          )}
+
         </section>
 
         <section className="dashboard-card asset-network-card">
@@ -189,7 +226,7 @@ export default function AssetDetailPage() {
         </section>
       </div>
 
-      {assetKey !== 'ngn' && (
+      {assetKey !== 'ngn' && assetKey !== 'cngn' && (
         <RecentTransactions asset={assetInfo.symbol} title={`Recent ${assetInfo.symbol} transactions`} />
       )}
     </DashboardShell>

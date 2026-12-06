@@ -25,9 +25,27 @@ import {
 } from '../services/api.js'
 
 const PORTFOLIO_ASSETS = [
-  { key: 'usdt', symbol: 'USDT', name: 'Tether USD', icon: '$', iconClass: 'usdt' },
-  { key: 'celo', symbol: 'CELO', name: 'Celo', icon: 'C', iconClass: 'celo' },
-  { key: 'ngn', symbol: 'NGN', name: 'Nigerian Naira', icon: '₦', iconClass: 'ngn' },
+  {
+    key: 'usdt',
+    symbol: 'USDT',
+    name: 'Tether USD',
+    icon: '$',
+    iconClass: 'usdt'
+  },
+  {
+    key: 'celo',
+    symbol: 'CELO',
+    name: 'Celo',
+    icon: 'C',
+    iconClass: 'celo'
+  },
+  {
+    key: 'cngn',
+    symbol: 'cNGN',
+    name: 'Celo Nigerian Naira',
+    icon: '₦',
+    iconClass: 'ngn'
+  },
 ]
 
 const usdFormatter = new Intl.NumberFormat(undefined, {
@@ -99,8 +117,8 @@ export default function DashboardPage() {
           typeof assets.usdt.available !== 'boolean' ||
           !assets?.celo ||
           typeof assets.celo.available !== 'boolean' ||
-          !assets?.ngn ||
-          typeof assets.ngn.available !== 'boolean'
+          !assets?.cngn ||
+          typeof assets.cngn.available !== 'boolean'
         ) {
           throw new Error('The server returned incomplete portfolio information.')
         }

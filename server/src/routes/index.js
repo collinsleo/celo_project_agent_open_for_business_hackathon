@@ -11,5 +11,5 @@ router.use('/recipients', require("./recipient.routes"))
 router.use('/agent', require("./agent.routes"))
 router.use('/agent-security', require("./agent-security.routes"))
 router.use('/textile-fx', require("./textile-fx.routes"))
-
+router.use("/erc8004", require("./erc8004.routes"));
 module.exports = router;

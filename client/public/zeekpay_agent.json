@@ -1,0 +1,15 @@
+
+{
+  "type": "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
+  "name": "ZeekPay Agent",
+  "description": "An AI-powered payment assistant for wallet management, stablecoin transfers and USDt-to-cNGN conversions through Textile FX on Celo.",
+  "image": "https://celo-project-agent-open-for-busines.vercel.app/zeekpay.png",
+  "active": true,
+  "services": [
+    {
+      "name": "web",
+      "endpoint": "https://celo-project-agent-open-for-busines.vercel.app"
+    }
+  ],
+  "x402Support": false
+}

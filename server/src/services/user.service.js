@@ -76,14 +76,20 @@ function createToken(user) {
 }
 
 async function register(input) {
+  const businessName = input.accountType === "individual"
+  ? null : input.businessName;
+
+  console.log(input, input.accountType,businessName);
   const passwordHash = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
   const user = await User.create({
     fullName: input.fullName,
     email: input.email,
     passwordHash,
     accountType: input.accountType,
-    businessName: input.businessName
+    businessName
   });
+
+  
 
   return {
     user: toPublicUser(user),

@@ -13,6 +13,7 @@ const userSchema = new mongoose.Schema(
       type: String,
       lowercase: true,
       trim: true,
+      default: null,
       minlength: 3,
       maxlength: 20
     },
@@ -58,12 +59,10 @@ const userSchema = new mongoose.Schema(
     businessName: {
       type: String,
       trim: true,
-      unique:true,
-      minlength: 2,
-      maxlength: 160,
+      default: null,
       required: function () {
         return this.accountType === "business";
-      }
+      } 
     },
     role: {
       type: String,
@@ -95,4 +94,14 @@ userSchema.index(
   }
 );
 
+userSchema.index(
+  { businessName: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      accountType: "business",
+      businessName: { $type: "string" }
+    }
+  }
+);
 module.exports = mongoose.model("User", userSchema);

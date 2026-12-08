@@ -1,7 +1,7 @@
 const userService = require("../services/user.service");
 const sendSuccess = require("../utils/api-response");
 
-const register = async(req, res)=> {
+const register = async(req, res)=> {  
   const result = await userService.register(req.body);
   return sendSuccess(res, {
     statusCode: 201,
